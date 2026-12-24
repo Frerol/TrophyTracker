@@ -30,3 +30,13 @@ These corrections override the specification documents.
 - **LIB-15**: RVZ, WIA and GCZ files never receive a whole-container MD5, whatever console is selected. A missing or failed Dolphin path leaves the digest empty.
 - **LIB-30**: Choose the likely catalog game for artwork among locally available achievement-enabled games of the same console, excluding events, subsets and games without achievements, with a 0.45 title-similarity cutoff.
 - **DATA locations and vault (overrides every conflicting path or name in data.md)**: The new application never shares storage with the earlier one. Packaged Linux data root: `$XDG_DATA_HOME/TrophyTracker`, else `~/.local/share/TrophyTracker`. Packaged Windows: `%LOCALAPPDATA%\TrophyTracker`. Source runs: `.local-data/` in the project root (git-ignored). Database `trophytracker.db`, log `trophytracker.log`, credential vault service `TrophyTracker`. The names `Retrocheevos`, `.retrocheevos`, `retrocheevos.db` and the old vault service are used only by the legacy importer, strictly read-only: it must not write, migrate, rename or delete old files or old vault entries.
+
+## PLAN-GAME-4: unlocked achievements first, locked badges in grey
+
+Requested by the project owner on 2026-12-23. In a game's achievement list,
+achievements unlocked in the selected mode come first and the others follow.
+The chosen sorting applies inside each group. Unlocked rows show the badge in
+colour; locked rows show the same badge in greyscale. Switching mode updates
+both order and badges. An unknown state is grouped with the locked rows and is
+also grey, while its text keeps saying that the state is unavailable. The state
+text stays, so colour is never the only signal.
