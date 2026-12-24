@@ -99,6 +99,7 @@ class Explorer(Page):
         self.progress.setAccessibleName("Catalog synchronization progress")
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
+        self.progress.hide()
         sync_layout.addWidget(self.progress)
         self.cancel = Button("Cancel sync", compact=True)
         self.cancel.hide()
@@ -458,6 +459,7 @@ class Explorer(Page):
         self._highest = 0
         self.progress.setValue(0)
         self.progress.setFormat("Starting… %p%")
+        self.progress.show()
         self.cancel.setEnabled(True)
         self.cancel.show()
         self._set_status(f"{name} is running.")
@@ -493,6 +495,7 @@ class Explorer(Page):
             return
         self._owned = None
         self.cancel.hide()
+        self.progress.hide()
         if snapshot.state is JobState.SUCCEEDED:
             self.progress.setValue(100)
             self.progress.setFormat("Finished · %p%")

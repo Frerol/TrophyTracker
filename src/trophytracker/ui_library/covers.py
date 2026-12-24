@@ -15,6 +15,7 @@ COVER_SIZE = 128
 CACHE_LIMIT_BYTES = 4 * 1024 * 1024
 COVER_BYTES = COVER_SIZE * COVER_SIZE * 4
 MAX_CACHED_COVERS = CACHE_LIMIT_BYTES // COVER_BYTES
+MAX_PENDING_COVERS = 32
 FAILURE_RETRY_SECONDS = 30.0
 
 CoverKey = tuple[object, ...]
@@ -130,7 +131,7 @@ class CoverCache:
 
     def mark_pending(self, entry: LibraryEntry) -> bool:
         key = cover_key(entry)
-        if key in self._pending or key in self._images:
+        if len(self._pending) >= MAX_PENDING_COVERS or key in self._pending or key in self._images:
             return False
         if self._failure_active(key):
             return False

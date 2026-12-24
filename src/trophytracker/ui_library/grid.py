@@ -14,17 +14,17 @@ from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QToolTip
 from ..domain import LibraryEntry
 from .covers import CoverCache
 from .formatting import (
-    card_accessible_text, card_caption, card_tooltip, progress_caption,
+    card_accessible_text, card_caption, card_tooltip, console_abbreviation, progress_caption,
 )
 from ..ui_shell.theme import COLORS
 
 CARD_MIN_WIDTH = 200
 CARD_GAP = 16
-CARD_HEIGHT = 330
+CARD_HEIGHT = 282
 CARD_RADIUS = 12
 COVER_BOX = 128
-PLAY_WIDTH = 34
-PLAY_HEIGHT = 76
+PLAY_WIDTH = 86
+PLAY_HEIGHT = 40
 
 
 def column_count(width: int) -> int:
@@ -88,7 +88,6 @@ class CoverGrid(QAbstractScrollArea):
         self._selected: int | None = None
         self._hover: int | None = None
         self._hover_play: int | None = None
-        self._pending_requests: set[int] = set()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Library cover grid")
         self.setAccessibleDescription("No cards")
@@ -123,7 +122,6 @@ class CoverGrid(QAbstractScrollArea):
         self._entries = tuple(entries)
         self._console_names = dict(console_names)
         self._configured = frozenset(configured_consoles)
-        self._pending_requests.clear()
         self._hover = None
         self._hover_play = None
         self._selected = self._find_identity(old_selection) if old_selection else None
@@ -310,9 +308,8 @@ class CoverGrid(QAbstractScrollArea):
                     continue
                 self._paint_card(painter, index, rect)
                 entry = self._entries[index]
-                if self.covers.needs_load(entry):
-                    if self.covers.mark_pending(entry):
-                        pending.append(entry)
+                if self.covers.mark_pending(entry):
+                    pending.append(entry)
             for entry in pending:
                 self.cover_requested.emit(entry)
         finally:
@@ -356,6 +353,13 @@ class CoverGrid(QAbstractScrollArea):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(COLORS["raised"]))
             painter.drawRoundedRect(QRectF(cover_rect), 8, 8)
+            placeholder_font = QFont(self.font())
+            placeholder_font.setPixelSize(20)
+            placeholder_font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(placeholder_font)
+            painter.setPen(QColor(COLORS["secondary"]))
+            painter.drawText(cover_rect, Qt.AlignmentFlag.AlignCenter,
+                             console_abbreviation(entry.console_id, self.console_name(entry.console_id)))
 
         title_font = QFont(self.font())
         title_font.setPixelSize(14)
@@ -402,7 +406,8 @@ class CoverGrid(QAbstractScrollArea):
                 painter.drawRoundedRect(QRectF(rect.x() + margin, bar_top, filled, 6), 3, 3)
 
         play_enabled = entry.console_id in self._configured
-        reason_top = bar_top + 6 + 5
+        play_rect = self.play_rect(index)
+        reason_top = play_rect.y() - 20
         if not play_enabled:
             reason_font = QFont(self.font())
             reason_font.setPixelSize(11)
@@ -414,9 +419,6 @@ class CoverGrid(QAbstractScrollArea):
                 Qt.AlignmentFlag.AlignCenter, "No emulator",
             )
 
-        play_rect = QRect(rect.x() + (rect.width() - PLAY_WIDTH) // 2,
-                          rect.y() + CARD_HEIGHT - 12 - PLAY_HEIGHT,
-                          PLAY_WIDTH, PLAY_HEIGHT)
         play_hover = self._hover_play == index and play_enabled
         painter.setPen(QPen(QColor(COLORS["outline_raised"] if play_enabled else COLORS["divider"]), 2))
         if not play_enabled:
@@ -427,26 +429,23 @@ class CoverGrid(QAbstractScrollArea):
             painter.setBrush(QColor(COLORS["raised"]))
         painter.drawRoundedRect(QRectF(play_rect).adjusted(1, 1, -1, -1), 8, 8)
 
-        center_x = play_rect.center().x()
-        triangle = QPolygonF([
-            QPoint(center_x - 4, play_rect.y() + 20),
-            QPoint(center_x + 5, play_rect.y() + 26),
-            QPoint(center_x - 4, play_rect.y() + 32),
-        ])
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(COLORS["on_gold"] if play_enabled else COLORS["inactive_text"]))
-        if play_enabled:
-            painter.setBrush(QColor(COLORS["gold"]))
-        painter.drawPolygon(triangle)
         label_font = QFont(self.font())
         label_font.setPixelSize(11)
         label_font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(label_font)
         painter.setPen(QColor(COLORS["text"] if play_enabled else COLORS["inactive_text"]))
-        painter.drawText(
-            QRect(play_rect.x(), play_rect.y() + 38, play_rect.width(), 24),
-            Qt.AlignmentFlag.AlignCenter, "Play",
-        )
+        label_width = QFontMetrics(label_font).horizontalAdvance("Play")
+        icon_x = play_rect.x() + (play_rect.width() - label_width - 17) // 2
+        center_y = play_rect.y() + play_rect.height() // 2
+        painter.drawText(QRect(icon_x + 17, play_rect.y(), label_width, play_rect.height()),
+                         Qt.AlignmentFlag.AlignVCenter, "Play")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(COLORS["gold"] if play_enabled else COLORS["inactive_text"]))
+        painter.drawPolygon(QPolygonF([
+            QPoint(icon_x, center_y - 6),
+            QPoint(icon_x + 9, center_y),
+            QPoint(icon_x, center_y + 6),
+        ]))
         painter.restore()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:

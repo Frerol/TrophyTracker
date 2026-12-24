@@ -63,12 +63,23 @@ QLineEdit, QComboBox, QAbstractItemView {{
     selection-background-color: {raised}; selection-color: {text};
 }}
 QLineEdit[invalid="true"] {{ border-color: {danger}; }}
+QComboBox {{ padding-right: 28px; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right;
+                        width: 26px; border: none; background: transparent; }}
+QComboBox::down-arrow {{ image: url("@combo_arrow@"); width: 12px; height: 8px; }}
+QHeaderView, QHeaderView:focus {{ border: none; border-radius: 0; }}
+QHeaderView::section {{ background: {raised}; padding: 0 8px; border: none;
+                         border-bottom: 1px solid {divider}; }}
 QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus,
-QAbstractItemView:focus, QPushButton[variant="nav"]:focus, QPushButton[variant="primary"]:focus,
+QAbstractItemView:focus, QPushButton[variant="primary"]:focus,
 QPushButton[variant="ghost"]:focus, QPushButton[variant="danger"]:focus,
 QPushButton[variant="chip"]:focus, QPushButton[variant="chip"]:checked:focus {{
     border-color: {turquoise};
 }}
+QPushButton[variant="nav"]:focus {{ border-top-color: transparent; border-right-color: transparent;
+                                   border-bottom-color: transparent; }}
+QPushButton[variant="nav"]:focus:!checked {{ border-left-color: transparent; }}
+QPushButton[variant="nav"][keyboardFocus="true"]:focus {{ border-color: {turquoise}; }}
 QMenu, QToolTip {{ background: {panel}; color: {text}; border: 2px solid {outline};
                    border-radius: 8px; padding: 4px; }}
 QMenu::item {{ padding: 8px 24px; }}
@@ -125,4 +136,6 @@ def apply_theme(app: QApplication, assets: Path) -> None:
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(COLORS["inactive_text"]))
     app.setPalette(palette)
-    app.setStyleSheet(_RULES.format(**COLORS).replace("@display@", display))
+    arrow = (assets / "branding" / "combo-arrow.png").resolve().as_posix()
+    app.setStyleSheet(_RULES.format(**COLORS).replace("@display@", display)
+                      .replace("@combo_arrow@", arrow))

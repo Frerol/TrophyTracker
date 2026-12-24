@@ -30,6 +30,7 @@ class Explorer(Page):
         self.reload = Mock()
         self.refresh = Mock()
         self.filter_state = "installed"
+        self.search = Mock()
 
     def set_query(self, text):
         self.query = text
@@ -146,6 +147,7 @@ class PagesTest(FoundationTest):
         self.home.show()
         self.qt.processEvents()
         self.assertEqual(self.home._pair.direction(), QBoxLayout.Direction.TopToBottom)
+        self.assertEqual(len({card._value.y() for card in self.home._metrics}), 1)
         self.home.resize(1200, 800)
         self.qt.processEvents()
         self.assertEqual(self.home._pair.direction(), QBoxLayout.Direction.LeftToRight)
@@ -157,6 +159,7 @@ class PagesTest(FoundationTest):
         self.home._explore.click()
         self.assertTrue(self.home._expanded)
         self.assertEqual(self.explorer.query, "  ")
+        self.explorer.search.hide.assert_called_once_with()
         self.home._search.setText("mario")
         self.explorer.query_changed.emit("metroid")
         self.assertEqual(self.home._search.text(), "metroid")

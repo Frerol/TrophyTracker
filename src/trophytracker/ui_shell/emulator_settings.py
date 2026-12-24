@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
+    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
 )
 
@@ -36,7 +36,9 @@ class EmulatorSettings(Panel):
         browse.clicked.connect(self._browse_executable)
         find = Button("Find", compact=True)
         find.clicked.connect(self._find)
-        form.addRow("&Executable", self._row(self.executable, browse, find))
+        executable_label = QLabel("&Executable")
+        executable_label.setBuddy(self.executable)
+        form.addRow(executable_label, self._row(self.executable, browse, find))
         self.flatpak_info = label("")
         self.flatpak_info.setWordWrap(True)
         self.flatpak_info.hide()
@@ -45,7 +47,9 @@ class EmulatorSettings(Panel):
         core_browse = Button("Browse", compact=True)
         core_browse.setAccessibleName("Browse for a libretro core")
         core_browse.clicked.connect(self._browse_core)
-        form.addRow("C&ore", self._row(self.core, core_browse))
+        core_label = QLabel("C&ore")
+        core_label.setBuddy(self.core)
+        form.addRow(core_label, self._row(self.core, core_browse))
         self.arguments = self._field("Optional, e.g. --fullscreen {rom_path}", "Arguments")
         for field in (self.executable, self.core, self.arguments):
             field.textEdited.connect(self._edit_started)

@@ -254,12 +254,14 @@ class CatalogPagesTest(FoundationTest):
     def test_sync_progress_cancel_busy_and_event_invalidation(self) -> None:
         """GUI-EXP-8/9 and GUI-STATE-4: shared coordinator and monotonic phases."""
         page = self.explorer()
+        self.assertTrue(page.progress.isHidden())
         self.shell.busy = "Verify hashes"
         with patch.object(QMessageBox, "warning") as warning:
             page._sync_buttons[0].click()
         self.assertIn("Verify hashes", warning.call_args.args[-1])
         self.shell.busy = None
         page._sync_buttons[0].click()
+        self.assertTrue(page.progress.isVisible())
         self.assertTrue(all(not button.isEnabled() for button in page._sync_buttons))
         page.job_changed(JobSnapshot(1, "Sync Everything", self.alice.id, JobState.RUNNING,
                                      JobProgress("Profile", 25, 100)))
@@ -273,6 +275,7 @@ class CatalogPagesTest(FoundationTest):
         cancel.assert_called_once()
         page.job_changed(JobSnapshot(1, "Sync Everything", self.alice.id, JobState.SUCCEEDED))
         self.assertEqual(100, page.progress.value())
+        self.assertTrue(page.progress.isHidden())
         self.assertTrue(all(button.isEnabled() for button in page._sync_buttons))
         self.assertIn("events", self.shell.changes[-1])
 
@@ -313,6 +316,19 @@ class CatalogPagesTest(FoundationTest):
             page.table._load_visible()
             self.shell.drain()
         self.assertEqual(2, self.art.ids.count(1))
+
+    def test_lists_default_to_first_user_list_and_preserve_blocked_selection(self) -> None:
+        """GUI-LST-1: user-list default and retained explicit selection."""
+        self.app.lists.create(self.alice.id, "Zeta")
+        alpha = self.app.lists.create(self.alice.id, "Alpha")
+        page = self.lists()
+        self.assertEqual(page.selector.currentData(), alpha.id)
+        blocked = self.app.lists.blocked(self.alice.id)
+        page.selector.setCurrentIndex(page.selector.findData(blocked.id))
+        self.shell.drain()
+        page.refresh()
+        self.shell.drain()
+        self.assertEqual(page.selector.currentData(), blocked.id)
 
     def test_lists_create_duplicate_rename_remove_and_delete(self) -> None:
         """GUI-LST-1/2/3 and GUI-DLG-2: CRUD with safe confirmation and file preservation."""
@@ -421,9 +437,9 @@ class CatalogPagesTest(FoundationTest):
 
     def test_stale_account_read_cannot_restore_memberships(self) -> None:
         """GUI-ACCT-7 and GUI-LST-1: stale account callbacks preserve current rows."""
-        custom = self.app.lists.create(self.alice.id, "Alice only")
+        self.app.lists.create(self.alice.id, "Alice only")
         page = self.lists()
-        page.selector.setCurrentIndex(page.selector.findData(custom.id))
+        page.refresh()
         work, success, _, token, _ = self.shell.queue.pop()
         stale = work(token)
         page.set_display(Display(self.bob, 2))

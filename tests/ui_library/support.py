@@ -7,10 +7,11 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from trophytracker.domain import (
     Completion, Console, EmulatorConfig, Fingerprint, Game, LibraryEntry,
@@ -184,6 +185,22 @@ class LibraryGuiCase(unittest.TestCase):
         cls.app.setQuitOnLastWindowClosed(False)
 
     def setUp(self) -> None:
+        # Fail cleanly if an unexpected callback would open a modal event loop.
+        unexpected = []
+        for widget, method, response in (
+            (QMessageBox, "warning", QMessageBox.StandardButton.Ok),
+            (QMessageBox, "information", QMessageBox.StandardButton.Ok),
+            (QMessageBox, "question", QMessageBox.StandardButton.Cancel),
+            (QInputDialog, "getItem", ("", False)),
+            (QFileDialog, "getOpenFileName", ("", "")),
+            (QFileDialog, "getExistingDirectory", ""),
+        ):
+            def reject(*args, method=method, response=response, **kwargs):
+                unexpected.append((method, args[1:3]))
+                return response
+
+            self.enterContext(patch.object(widget, method, side_effect=reject))
+        self.addCleanup(lambda: self.assertEqual(unexpected, [], "Unexpected modal dialog"))
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

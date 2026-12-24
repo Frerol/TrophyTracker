@@ -251,7 +251,7 @@ class Artwork:
         if game is None and request.rom is not None and request.rom.game_id is not None:
             game = self._foundation.catalog.game(request.rom.game_id)
         if game is not None:
-            return self._matched_game(game, request, token, request.console_name)
+            return self._matched_entry(game, request, token)
         if request.fragment:
             image = self._ra_fragment(request.fragment, request.size, "images", token)
             if image is not None:
@@ -272,7 +272,7 @@ class Artwork:
         if game is None and rom.game_id is not None:
             game = self._foundation.catalog.game(rom.game_id)
         if game is not None:
-            return self._matched_game(game, request, token, request.console_name)
+            return self._matched_entry(game, request, token)
         image = self._local.chosen_cover(rom, request.size)
         if image is not None:
             return image
@@ -294,6 +294,13 @@ class Artwork:
             if image is not None:
                 return image
         return None
+
+    def _matched_entry(self, game: Game, request: ArtRequest,
+                       token: Cancellation) -> ArtworkImage | None:
+        image = self._matched_game(game, request, token, request.console_name)
+        if image is None and request.rom is not None:
+            return self._local.adjacent_cover(request.rom, request.size, token)
+        return image
 
     def _matched_game(self, game: Game, request: ArtRequest, token: Cancellation,
                       console_name_fallback: str | None = None) -> ArtworkImage | None:

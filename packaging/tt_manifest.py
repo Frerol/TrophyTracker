@@ -19,6 +19,7 @@ PlatformName = Literal["linux", "windows"]
 RUNTIME_BRANDING = (
     "icon.png",
     "logo.png",
+    "combo-arrow.png",
     "trophytracker-16.png",
     "trophytracker-24.png",
     "trophytracker-32.png",

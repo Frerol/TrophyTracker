@@ -135,8 +135,10 @@ class ListsPage(Page):
         def work(token: Cancellation) -> ListResult:
             token.check()
             definitions = foundation.lists.definitions(account_id)
-            selected = next((item for item in definitions if item.id == preferred),
-                            definitions[0] if definitions else None)
+            selected = next((item for item in definitions if item.id == preferred), None)
+            if selected is None:
+                selected = next((item for item in definitions if not item.blocked),
+                                definitions[0] if definitions else None)
             token.check()
             with foundation.database.transaction():
                 rows = foundation.lists.games(account_id, selected.id) if selected else ()

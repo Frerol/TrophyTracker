@@ -251,7 +251,7 @@ class GridTests(unittest.TestCase):
         grid.resize(730, 500)
         grid.show()
         entries = []
-        for index in range(40):
+        for index in range(2000):
             game = Game(index + 1, 5, f"Game {index + 1}")
             copy = make_copy(index + 1, game_id=game.id,
                              path=f"/roms/Game {index + 1}.gba")
@@ -261,7 +261,7 @@ class GridTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(grid.columns, 3)
         self.assertEqual(grid.card_rect(0).width() >= 200, True)
-        self.assertEqual(grid.play_rect(0).size(), QSize(34, 76))
+        self.assertEqual(grid.play_rect(0).size(), QSize(86, 40))
         self.assertTrue(grid.play_enabled(0))
         self.assertTrue(grid.accessible_text(0).startswith("Game 1."))
         self.assertIn("Game Boy Advance", grid.accessible_text(0))
@@ -273,6 +273,24 @@ class GridTests(unittest.TestCase):
         self.assertGreater(len(requests), 0)
         self.assertLess(len(requests), len(entries))
         self.assertLessEqual(len(requests), len(grid.visible_indexes()))
+
+        requests.clear()
+        grid.scroll_to_index(1999)
+        grid.viewport().repaint()
+        self.assertIn(entries[-1], requests)
+        self.assertTrue(all(entry in entries[-len(grid.visible_indexes()):] for entry in requests))
+        self.assertLessEqual(len(requests), len(grid.visible_indexes()))
+
+        for index in range(0, 1900, 60):
+            grid.scroll_to_index(index)
+            grid.viewport().repaint()
+        self.assertLessEqual(sum(cache.is_pending(entry) for entry in entries), 32)
+        for entry in entries:
+            cache.finish_pending(entry)
+        requests.clear()
+        grid.scroll_to_index(1999)
+        grid.viewport().repaint()
+        self.assertIn(entries[-1], requests)
 
         grid.set_data(entries, {5: "Game Boy Advance"}, set(), preserve_scroll=False)
         self.assertFalse(grid.play_enabled(0))

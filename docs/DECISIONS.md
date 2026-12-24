@@ -58,3 +58,7 @@
   preference belong to the tray milestone. Emulator removal requires
   confirmation. Planned game detail uses cached values and refreshes once
   ten minutes old.
+- For matched ROMs, fall back to adjacent artwork after cached or downloaded
+  RetroAchievements artwork and Libretro box art. Use the same adjacent-file
+  lookup as for unmatched ROMs. The painted Library Play control is 40 px
+  high, with fixed space above it for the missing-emulator label.

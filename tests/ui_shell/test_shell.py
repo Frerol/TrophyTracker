@@ -146,6 +146,20 @@ class ShellTests(unittest.TestCase):
         self.window.navigate("home")
         self.assertEqual(self.home.query, "")
 
+    def test_sidebar_focus_indicator_tracks_keyboard_and_mouse(self):
+        """GUI-ACCESS-2: retain visible keyboard focus when navigating."""
+        self.window.activateWindow()
+        self.poll(self.window.isActiveWindow)
+        home = self.window._nav["home"]
+        self.window._nav["settings"].setFocus()
+        home.setFocus(Qt.FocusReason.TabFocusReason)
+        self.assertTrue(home.property("keyboardFocus"))
+        QTest.mouseClick(home, Qt.MouseButton.LeftButton)
+        self.assertFalse(home.property("keyboardFocus"))
+        QTest.mouseClick(self.window._nav["library"], Qt.MouseButton.LeftButton)
+        self.assertFalse(home.isChecked())
+        self.assertTrue(self.window._nav["library"].isChecked())
+
     def test_sidebar_accounts_and_sign_out(self):
         """GUI-ACCT-1–5, GUI-DLG-3."""
         self.window.request_explorer("Metroid")

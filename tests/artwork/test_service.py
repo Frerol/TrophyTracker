@@ -50,11 +50,33 @@ class ServiceTests(ArtworkCase):
         self.assertEqual(len(self.session.calls), 1)
         self.assertTrue(list(self.paths.cache("images").iterdir()))
 
+    def test_matched_uses_adjacent_cover_after_catalog_artwork(self) -> None:
+        """LIB-30/31: both local placements work and RetroAchievements retains priority."""
+        self.add_console(5, "Game Boy Advance")
+        local = image_bytes((0, 255, 0, 255))
+        remote = image_bytes((255, 0, 0, 255))
+        for index, directory in enumerate(("", "covers")):
+            with self.subTest(directory=directory):
+                game = self.add_game(index + 1, 5, f"Beacon {index}",
+                                     icon=f"/Images/Beacon-{index}.png")
+                copy = self.index(f"Beacon {index}.gba", game_id=game.id)
+                folder = copy.path.parent / directory
+                folder.mkdir(exist_ok=True)
+                (folder / f"{copy.path.stem}.png").write_bytes(local)
+                self.session.handler = lambda url, timeout: FakeResponse(b"", 404)
+                request = ArtRequest("rom", 16, game=game, rom=copy)
+                self.assertEqual(self.load(request), decode_square(local, 16))
+                self.art.invalidate((copy.id,))
+                self.session.handler = lambda url, timeout: FakeResponse(remote)
+                self.assertEqual(self.load(request), decode_square(remote, 16))
+
     def test_matched_falls_back_to_libretro_catalog_title_and_console(self) -> None:
         """LIB-30, LIB-34, LIB-35, LIB-37."""
         self.add_console(5, "Game Boy Advance")
         game = self.add_game(1, 5, "Beacon II", icon="/Images/missing.png")
         png = image_bytes((0, 255, 0, 255))
+        rom = self.index("Physical Copy.gba", game_id=game.id)
+        rom.path.with_suffix(".png").write_bytes(image_bytes((255, 0, 0, 255)))
 
         def handler(url: str, timeout):
             if "i.retroachievements.org" in url:
@@ -73,8 +95,8 @@ class ServiceTests(ArtworkCase):
             return FakeResponse(b"", 404)
 
         self.session.handler = handler
-        result = self.load(ArtRequest("game", 32, game=game))
-        self.assertIsNotNone(result)
+        result = self.load(ArtRequest("rom", 32, game=game, rom=rom))
+        self.assertEqual(result, decode_square(png, 32))
         urls = self.session.urls()
         self.assertEqual(urls[0], "https://i.retroachievements.org/Images/missing.png")
         self.assertEqual(self.session.calls[0][1], 10)

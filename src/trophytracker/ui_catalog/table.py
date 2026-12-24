@@ -171,6 +171,7 @@ class GameTable(QTableView):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         if explorer:
+            header.setMinimumHeight(36)
             for column, width in enumerate((118, 92, 104, 70, 148, 48), 1):
                 self.setColumnWidth(column, width)
             header.setSectionsClickable(True)

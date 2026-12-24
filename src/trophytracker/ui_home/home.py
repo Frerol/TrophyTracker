@@ -20,6 +20,7 @@ from ..errors import BusyError, TrackerError
 from ..jobs import JobSnapshot
 from ..launch import MissingEmulatorError, MissingRomError
 from ..ui_shell.components import Button, ModeProgress, Panel, label, search_field, status_pill
+from ..ui_shell.console_labels import console_abbreviation
 from ..ui_shell.ports import Display, Page, Services, ShellPort
 from ..ui_shell.theme import CARD_GAP, PAGE_MARGINS
 from .awards import AwardsPage
@@ -59,7 +60,7 @@ def _freshness(timestamp: datetime | None, now: datetime) -> str:
 
 
 class _ProfileMetric(Panel):
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, link: Button | None = None) -> None:
         super().__init__()
         self._name = name
         layout = QVBoxLayout(self)
@@ -68,6 +69,9 @@ class _ProfileMetric(Panel):
         self._missing = label("Not synced yet")
         layout.addWidget(self._value)
         layout.addWidget(self._missing)
+        if link is not None:
+            layout.addWidget(link, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
 
     def set_value(self, value: int | None) -> None:
         text = f"{value:,}" if value is not None else "—"
@@ -138,14 +142,18 @@ class HomePage(Page):
         dashboard.setSpacing(CARD_GAP)
         metrics = QHBoxLayout()
         metrics.setSpacing(CARD_GAP)
-        self._metrics = tuple(_ProfileMetric(name) for name in
-                              ("Points", "True points", "Beaten games", "Mastered games"))
-        for metric in self._metrics:
-            metrics.addWidget(metric, 1)
         leaderboard = Button("Leaderboard", variant="ghost", compact=True)
+        leaderboard.setStyleSheet("padding-left: 0;")
         leaderboard.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl("https://retroachievements.org/ranking/beaten-games")))
-        self._metrics[2].layout().addWidget(leaderboard)
+        self._metrics = (
+            _ProfileMetric("Points"),
+            _ProfileMetric("True points"),
+            _ProfileMetric("Beaten games", leaderboard),
+            _ProfileMetric("Mastered games"),
+        )
+        for metric in self._metrics:
+            metrics.addWidget(metric, 1)
         dashboard.addLayout(metrics)
 
         self._pair = QBoxLayout(QBoxLayout.Direction.TopToBottom)
@@ -182,6 +190,7 @@ class HomePage(Page):
         self._dashboard = scroll_area(content)
         self._dashboard.verticalScrollBar().valueChanged.connect(self._load_visible_art)
         layout.addWidget(self._dashboard, 1)
+        explorer.search.hide()
         layout.addWidget(explorer, 1)
         explorer.query_changed.connect(self._mirror_query)
         explorer.set_display(self._display)
@@ -469,12 +478,12 @@ class HomePage(Page):
         copy = max(entry.copies, key=_copy_time)
         row = Panel()
         layout = QHBoxLayout(row)
-        abbreviation = "".join(word[0].upper() for word in console.split() if word)[:5]
+        abbreviation = console_abbreviation(entry.console_id, console)
         cover = image_slot(56, abbreviation)
         cover.setToolTip(console)
         layout.addWidget(cover)
-        request = (ArtRequest("game", 56, game=entry.game) if entry.game else
-                   ArtRequest("rom", 56, rom=copy, console_name=console, title=entry.title))
+        request = ArtRequest("rom", 56, game=entry.game, rom=copy,
+                             console_name=console, title=entry.title)
         self._queue_art(cover, request)
         details = QVBoxLayout()
         details.addWidget(ElidedLabel(entry.title))

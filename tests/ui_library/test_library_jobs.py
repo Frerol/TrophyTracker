@@ -155,8 +155,8 @@ class ScanAndVerifyTests(LibraryGuiCase):
         def scan_hook(ctx, folder_id):
             ctx.report(JobProgress("Scanning", 2, None, "/roms/partial.gba"))
             started.set()
-            while True:
-                ctx.token.wait(0.01)
+            ctx.token.wait(3)
+            raise AssertionError("The scan was never cancelled")
 
         self.library.scan_hook = scan_hook
         self.page.scan_all_action.trigger()

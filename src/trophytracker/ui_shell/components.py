@@ -1,6 +1,6 @@
 """Reusable semantic controls for pages, cards and dialogs."""
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QFocusEvent, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame, QLabel, QLayout, QLayoutItem, QLineEdit, QProgressBar,
     QPushButton, QVBoxLayout, QWidget,
@@ -24,7 +24,27 @@ class Button(QPushButton):
         self.setProperty("compact", compact)
         self.setCheckable(variant in {"chip", "nav"})
 
+    def _set_keyboard_focus(self, enabled: bool) -> None:
+        if self.property("variant") != "nav" or self.property("keyboardFocus") == enabled:
+            return
+        self.setProperty("keyboardFocus", enabled)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        self._set_keyboard_focus(event.reason() in (
+            Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+            Qt.FocusReason.ShortcutFocusReason,
+        ))
+        super().focusInEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._set_keyboard_focus(False)
+        super().mousePressEvent(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        self._set_keyboard_focus(True)
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.click()
             event.accept()
