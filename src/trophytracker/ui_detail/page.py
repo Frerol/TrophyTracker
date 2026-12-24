@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import re
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QInputDialog, QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..artwork import ArtRequest, ArtworkImage
@@ -16,7 +16,7 @@ from ..sync.detail import detail_due
 from ..ui_shell.components import Button, label
 from ..ui_shell.ports import Display, Page, Services, ShellPort
 from ..ui_shell.theme import PAGE_MARGINS
-from .badges import pixmap
+from .badges import greyscale, pixmap
 from .data import LocalDetail, read_local
 
 
@@ -75,6 +75,9 @@ class DetailPage(Page):
         self._fetch: Cancellation | None = None
         self._art: Cancellation | None = None
         self._art_request: ArtRequest | None = None
+        self._art_image: ArtworkImage | None = None
+        self._art_grey = False
+        self._art_pixmaps: dict[bool, QPixmap] = {}
         self._play: Cancellation | None = None
         self._list_token: Cancellation | None = None
         self._launch_error = False
@@ -295,22 +298,51 @@ class DetailPage(Page):
         )
         self._installation_read = request
 
-    def _load_art(self, widget: QLabel, request: ArtRequest | None, fallback: str) -> None:
-        if self._art_request == request:
+    def _art_pixmap(self, grey: bool) -> QPixmap | None:
+        image = self._art_image
+        if image is None:
+            return None
+        cached = self._art_pixmaps.get(grey)
+        if cached is None:
+            cached = pixmap(greyscale(image) if grey else image)
+            self._art_pixmaps[grey] = cached
+        return cached
+
+    def _load_art(self, widget: QLabel, request: ArtRequest | None, fallback: str, *,
+                  grey: bool = False) -> None:
+        self._art_grey = grey
+        if request is None:
+            if self._art is not None:
+                self._art.cancel()
+                self._art = None
+            self._art_request = None
+            self._art_image = None
+            self._art_pixmaps.clear()
+            widget.setText(fallback)
+            return
+        if request == self._art_request:
+            if self._art_image is not None:
+                rendered = self._art_pixmap(grey)
+                if rendered is not None:
+                    widget.setPixmap(rendered)
             return
         if self._art is not None:
             self._art.cancel()
         self._art_request = request
+        self._art_image = None
+        self._art_pixmaps.clear()
         widget.setText(fallback)
-        if request is None:
-            return
         artwork = self.services.artwork
 
         def done(image: ArtworkImage | None) -> None:
             if self._art is token:
                 self._art = None
+                self._art_image = image
+                self._art_pixmaps.clear()
                 if image is not None:
-                    widget.setPixmap(pixmap(image))
+                    rendered = self._art_pixmap(self._art_grey)
+                    if rendered is not None:
+                        widget.setPixmap(rendered)
 
         token = self.shell.submit(lambda cancel: artwork.load(request, cancel),
                                   done, lambda error: done(None), display=self.display)

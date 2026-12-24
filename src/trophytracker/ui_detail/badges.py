@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QTableWidget
 
 from ..artwork import ArtRequest, ArtworkImage
+from ..errors import Cancelled
 from ..jobs import Cancellation
 from ..ui_shell.ports import Display, Services, ShellPort
 from ..ui_shell.theme import COLORS
@@ -22,6 +23,33 @@ def pixmap(image: ArtworkImage) -> QPixmap:
     return QPixmap.fromImage(QImage(image.rgba, image.width, image.height, QImage.Format.Format_RGBA8888))
 
 
+def greyscale(image: ArtworkImage) -> ArtworkImage:
+    """Convert RGBA pixels locally to luminance while preserving alpha."""
+    data = bytearray(image.rgba)
+    for offset in range(0, len(data), 4):
+        red, green, blue = data[offset], data[offset + 1], data[offset + 2]
+        level = (299 * red + 587 * green + 114 * blue + 500) // 1000
+        data[offset] = data[offset + 1] = data[offset + 2] = level
+    return ArtworkImage(image.width, image.height, bytes(data))
+
+
+class _LoadedBadge:
+    """A loaded colour badge with its locally derived grey icon kept beside it."""
+
+    def __init__(self, image: ArtworkImage | None, fallback: QIcon) -> None:
+        self._image = image
+        self._colour = fallback if image is None else QIcon(pixmap(image))
+        self._grey: QIcon | None = None
+
+    def icon(self, grey: bool) -> QIcon:
+        if not grey:
+            return self._colour
+        if self._grey is None:
+            self._grey = (self._colour if self._image is None
+                          else QIcon(pixmap(greyscale(self._image))))
+        return self._grey
+
+
 class BadgeTable(QTableWidget):
     def __init__(self, services: Services, shell: ShellPort) -> None:
         super().__init__(0, 4)
@@ -29,7 +57,8 @@ class BadgeTable(QTableWidget):
         self.shell = shell
         self.display = Display(None, -1)
         self.requests: tuple[ArtRequest | None, ...] = ()
-        self._icons: OrderedDict[ArtRequest, QIcon] = OrderedDict()
+        self._locked: tuple[bool, ...] = ()
+        self._icons: OrderedDict[ArtRequest, _LoadedBadge] = OrderedDict()
         self._pending: dict[ArtRequest, Cancellation] = {}
         self._painted: set[int] = set()
         blank = QPixmap(36, 36)
@@ -42,9 +71,18 @@ class BadgeTable(QTableWidget):
     def schedule(self) -> None:
         self.timer.start()
 
-    def replace_badges(self, requests: tuple[ArtRequest | None, ...]) -> None:
+    def replace_badges(self, requests: tuple[ArtRequest | None, ...],
+                       locked: tuple[bool, ...] | None = None) -> None:
+        flags = (False,) * len(requests) if locked is None else tuple(locked)
+        if len(flags) != len(requests):
+            raise ValueError("Badge states must match badge requests.")
+        for row in self._painted:
+            item = self.item(row, 0)
+            if item is not None:
+                item.setIcon(self.fallback)
         self._painted.clear()
         self.requests = requests
+        self._locked = flags
         self.schedule()
 
     def stop(self) -> None:
@@ -68,19 +106,29 @@ class BadgeTable(QTableWidget):
         first = self.rowAt(0)
         last = self.rowAt(self.viewport().height() - 1)
         visible = set(range(first, last + 1 if last >= 0 else len(self.requests))) if first >= 0 else set()
-        requests = {self.requests[row] for row in visible}
+        requests = {self.requests[row] for row in visible if self.requests[row] is not None}
         for request in self._pending.keys() - requests:
             self._pending.pop(request).cancel()
         for row in self._painted - visible:
-            self.item(row, 0).setIcon(self.fallback)
+            item = self.item(row, 0)
+            if item is not None:
+                item.setIcon(self.fallback)
         self._painted.intersection_update(visible)
         for row in sorted(visible):
+            item = self.item(row, 0)
+            if item is None:
+                continue
             request = self.requests[row]
-            if request in self._icons:
-                self._icons.move_to_end(request)
-                self.item(row, 0).setIcon(self._icons[request])
+            if request is None:
+                item.setIcon(self.fallback)
                 self._painted.add(row)
-            elif request is not None and request not in self._pending and len(self._pending) < 4:
+                continue
+            loaded = self._icons.get(request)
+            if loaded is not None:
+                self._icons.move_to_end(request)
+                item.setIcon(loaded.icon(self._locked[row]))
+                self._painted.add(row)
+            elif request not in self._pending and len(self._pending) < 4:
                 self._load(request)
 
     def _load(self, request: ArtRequest) -> None:
@@ -90,11 +138,14 @@ class BadgeTable(QTableWidget):
             if self._pending.get(request) is not token:
                 return
             self._pending.pop(request)
-            self._icons[request] = QIcon(pixmap(image)) if image is not None else self.fallback
+            self._icons[request] = _LoadedBadge(image, self.fallback)
             while len(self._icons) > 64:
                 self._icons.popitem(last=False)
             self.schedule()
 
-        token = self.shell.submit(lambda cancel: artwork.load(request, cancel),
-                                  complete, lambda error: complete(None), display=self.display)
+        try:
+            token = self.shell.submit(lambda cancel: artwork.load(request, cancel),
+                                      complete, lambda error: complete(None), display=self.display)
+        except Cancelled:
+            return
         self._pending[request] = token

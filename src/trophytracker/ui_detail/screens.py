@@ -54,6 +54,7 @@ class GamePage(DetailPage):
         super().__init__(services, shell, game_id, f"‹ Back to {origin}")
         self._rows: tuple[DetailAchievement, ...] = ()
         self._shown_mode = True
+        self._rendered = False
         header = Panel()
         header_layout = QHBoxLayout(header)
         self.cover = image_slot(112, "")
@@ -209,10 +210,18 @@ class GamePage(DetailPage):
         for index, (name, count) in enumerate(zip(filter_names, counts)):
             self.filter.setItemText(index, f"{name} ({count})" if count is not None else name)
         selected = (rows, unlocked, missing)[self.filter.currentIndex()]
-        if self.sort.currentIndex() == 1:
-            selected = tuple(sorted(selected, key=lambda row: (row.points is None, -(row.points or 0))))
-        elif self.sort.currentIndex() == 2:
-            selected = tuple(sorted(selected, key=lambda row: (row.title or "").casefold()))
+        sort_index = self.sort.currentIndex()
+
+        def arranged(group: tuple[DetailAchievement, ...]) -> tuple[DetailAchievement, ...]:
+            if sort_index == 1:
+                return tuple(sorted(group, key=lambda row: (row.points is None, -(row.points or 0))))
+            if sort_index == 2:
+                return tuple(sorted(group, key=lambda row: (row.title or "").casefold()))
+            return tuple(group)
+
+        unlocked_rows = tuple(row for row in selected if row.mode(hard).unlocked is True)
+        other_rows = tuple(row for row in selected if row.mode(hard).unlocked is not True)
+        selected = arranged(unlocked_rows) + arranged(other_rows)
         self.table.setVisible(bool(selected))
         self.empty.setVisible(not selected)
         if rows:
@@ -221,14 +230,21 @@ class GamePage(DetailPage):
             self.empty.setText("This game has no achievements.")
         else:
             self.empty.setText("Achievement list unavailable.")
-        if selected == self._rows and hard == self._shown_mode:
+        if self._rendered and selected == self._rows and hard == self._shown_mode:
             return
         index = self.table.currentRow()
         previous = self._rows[index].id if 0 <= index < len(self._rows) else None
-        scroll = self.table.verticalScrollBar().value()
+        bar = self.table.verticalScrollBar()
+        scroll = bar.value()
+        top_index = self.table.rowAt(0)
+        top_id = self._rows[top_index].id if 0 <= top_index < len(self._rows) else None
+        row_height = self.table.verticalHeader().defaultSectionSize()
+        top_offset = max(0, scroll - top_index * row_height) if top_index >= 0 else 0
         self._rows, self._shown_mode = selected, hard
+        self._rendered = True
         self.table.clearContents()
         self.table.setRowCount(len(selected))
+        current = -1
         for index, row in enumerate(selected):
             for column, value in enumerate((row.title or "Title unavailable", row.description or "Description unavailable",
                                             str(row.points) if row.points is not None else _UNAVAILABLE,
@@ -239,16 +255,30 @@ class GamePage(DetailPage):
                     item.setIcon(self.table.fallback)
                 self.table.setItem(index, column, item)
             if row.id == previous:
-                self.table.selectRow(index)
-        self.table.verticalScrollBar().setValue(scroll)
-        self.table.replace_badges(tuple(badge_request(row.badge, 36) for row in selected))
+                current = index
+        self.table.clearSelection()
+        if current >= 0:
+            self.table.selectRow(current)
+        else:
+            self.table.setCurrentItem(None)
+        if top_id is not None:
+            new_top = next((index for index, row in enumerate(selected) if row.id == top_id), None)
+            target = new_top * row_height + top_offset if new_top is not None else scroll
+        else:
+            target = scroll
+        bar.setValue(max(0, min(target, bar.maximum())))
+        self.table.replace_badges(
+            tuple(badge_request(row.badge, 36) for row in selected),
+            tuple(row.mode(hard).unlocked is not True for row in selected),
+        )
 
 
 class AchievementPage(DetailPage):
     def __init__(self, services: Services, shell: ShellPort, route: AchievementRoute,
-                 game_title: str = "game", hardcore: bool = True) -> None:
+                 game_title: str = "game", hardcore: bool | None = None) -> None:
         super().__init__(services, shell, route.game_id, f"‹ Back to {game_title} achievements", route.achievement_id)
-        self.hardcore = hardcore
+        self._mode_known = hardcore is not None
+        self.hardcore = True if hardcore is None else hardcore
         content = QWidget()
         self.sections = QVBoxLayout(content)
         self.sections.setContentsMargins(0, 0, 0, 0)
@@ -312,6 +342,10 @@ class AchievementPage(DetailPage):
         if row is None:
             row = DetailAchievement(self.achievement_id, None, None, None, None)
         mode = row.mode(self.hardcore)
+        if self._mode_known:
+            badge_unlocked = mode.unlocked is True
+        else:
+            badge_unlocked = row.hardcore.unlocked is True or row.softcore.unlocked is True
         name = "Hardcore" if self.hardcore else "Softcore"
         self.title.setText(row.title or "Achievement title unavailable")
         self.description.setText(row.description or "Description unavailable")
@@ -333,4 +367,4 @@ class AchievementPage(DetailPage):
             set_tone(chip, "gold" if state.unlocked else "")
         self.game_info.setText(f"{self.local.game.title} · {points_text(row.points)}\n"
                                f"{name} · {date_text(mode.date)}")
-        self._load_art(self.badge, badge_request(row.badge, 96), "No badge")
+        self._load_art(self.badge, badge_request(row.badge, 96), "No badge", grey=not badge_unlocked)
