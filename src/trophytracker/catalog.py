@@ -62,8 +62,6 @@ class Catalog:
     def save_games(self, games: Iterable[Game]) -> None:
         with self._db.transaction(write=True) as db:
             for item in games:
-                if not item.has_achievements and item.console_id != 101:
-                    continue
                 kind = classify_title(item.title) if item.game_type == GameType.RETAIL else item.game_type
                 db.execute(
                     """INSERT INTO game(id,console_id,title,icon,has_achievements,genre,
@@ -245,4 +243,4 @@ class Catalog:
                 """SELECT DISTINCT r.console_id FROM rom r WHERE r.account_id=? AND r.game_id IS NULL
                 AND r.digest IS NOT NULL AND NOT EXISTS(
                     SELECT 1 FROM game g JOIN supported_hash h ON h.game_id=g.id
-                    WHERE g.console_id=r.console_id) ORDER BY r.console_id""", (account_id,)))
+                    WHERE g.console_id=r.console_id AND g.has_achievements=1) ORDER BY r.console_id""", (account_id,)))

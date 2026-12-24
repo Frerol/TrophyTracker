@@ -84,7 +84,7 @@ class AccountTests(FoundationTest):
         path.touch()
         copies = [self.app.roms.save_scan(account, path, 5, "test", Fingerprint(0, 0), NOW, 42)
                   for account in (alice, bob)]
-        self.app.roms.save_folder(None, self.paths.root)
+        self.app.import_store.folder(None, self.paths.root, None)
         cover = self.paths.local_cover(copies[0].id)
         cover.parent.mkdir(parents=True)
         cover.touch()

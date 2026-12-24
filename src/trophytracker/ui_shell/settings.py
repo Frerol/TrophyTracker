@@ -1,0 +1,361 @@
+"""Settings for saved accounts, emulator configuration and profile sync."""
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFileDialog, QFormLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+    QScrollArea, QVBoxLayout, QWidget,
+)
+
+from ..diagnostics import redactor
+from ..domain import Account
+from ..errors import Cancelled, TrackerError
+from ..jobs import Cancellation, JobSnapshot, JobState
+from .components import Button, FlowLayout, Panel, label
+from .emulator_settings import EmulatorSettings
+from .ports import Display, Page, Services, ShellPort
+from .theme import CARD_GAP, PAGE_MARGINS
+
+if TYPE_CHECKING:
+    from ..transfer import ImportSummary
+
+
+class Settings(Page):
+    def __init__(self, services: Services, shell: ShellPort) -> None:
+        super().__init__()
+        self._services = services
+        self._shell = shell
+        self._accounts_request = 0
+        self._profile_job: int | None = None
+        self._restore: Callable[[Path], None] | None = None
+        self.setProperty("role", "page")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setAccessibleName("Settings")
+        outer.addWidget(scroll)
+        body = QWidget()
+        body.setProperty("role", "page")
+        scroll.setWidget(body)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(*PAGE_MARGINS)
+        layout.setSpacing(CARD_GAP)
+        layout.addWidget(label("Settings", "title"))
+        layout.addWidget(label("Manage accounts, emulators and RetroAchievements progress."))
+        layout.addWidget(self._accounts_panel())
+        self.emulators = EmulatorSettings(services, shell)
+        layout.addWidget(self.emulators)
+        layout.addWidget(self._sync_panel())
+        layout.addStretch()
+
+    def _accounts_panel(self) -> Panel:
+        panel = Panel()
+        layout = QVBoxLayout(panel)
+        layout.addWidget(label("Accounts", "heading"))
+        explanation = label("Saved accounts are listed below. One account can be displayed at a time.")
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        form = QFormLayout()
+        self.username = QLineEdit()
+        self.username.setAccessibleName("Username")
+        self.key = QLineEdit()
+        self.key.setAccessibleName("API key")
+        self.key.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("&Username", self.username)
+        form.addRow("API &Key", self.key)
+        layout.addLayout(form)
+        self.save_account = Button("Save Account", variant="primary")
+        self.save_account.clicked.connect(self._save_account)
+        layout.addWidget(self.save_account)
+        self.account_status = label("")
+        self.account_status.setWordWrap(True)
+        layout.addWidget(self.account_status)
+        self.accounts = QListWidget()
+        self.accounts.setAccessibleName("Saved accounts")
+        self.accounts.setMaximumHeight(145)
+        layout.addWidget(self.accounts)
+        actions = FlowLayout()
+        self.activate = Button("Display Selected Account")
+        self.remove = Button("Remove Selected", variant="danger")
+        self.activate.clicked.connect(self._activate)
+        self.remove.clicked.connect(self._remove)
+        actions.addWidget(self.activate)
+        actions.addWidget(self.remove)
+        layout.addLayout(actions)
+        transfers = FlowLayout()
+        for title, action in (
+            ("Import legacy data", self._import), ("Create local backup", self._backup),
+            ("Export portable database", self._export), ("Restore backup", self._restore_backup),
+        ):
+            button = Button(title, compact=True)
+            button.clicked.connect(action)
+            transfers.addWidget(button)
+        layout.addLayout(transfers)
+        return panel
+
+    def _sync_panel(self) -> Panel:
+        panel = Panel()
+        layout = QVBoxLayout(panel)
+        layout.addWidget(label("Profile and sync", "heading"))
+        layout.addWidget(label("Refresh points, completion progress and awards."))
+        self.sync_button = Button("Sync Profile", variant="primary")
+        self.sync_button.clicked.connect(self._sync_profile)
+        self.sync_status = label("")
+        self.sync_status.setWordWrap(True)
+        layout.addWidget(self.sync_button)
+        layout.addWidget(self.sync_status)
+        return panel
+
+    def set_restore_handler(self, restore: Callable[[Path], None]) -> None:
+        self._restore = restore
+
+    def configure_emulator(self, console_id: int) -> None:
+        self.emulators.focus_console(console_id)
+        area = self.findChild(QScrollArea)
+        area.ensureWidgetVisible(self.emulators.console)
+
+    def refresh(self) -> None:
+        self._refresh_accounts()
+        self.emulators.refresh()
+
+    def data_changed(self, areas: frozenset[str]) -> None:
+        if "accounts" in areas:
+            self._refresh_accounts()
+        if "emulators" in areas:
+            self.emulators.refresh()
+
+    def _refresh_accounts(self) -> None:
+        self._accounts_request += 1
+        revision = self._accounts_request
+        all_accounts = self._services.foundation.accounts.all
+
+        def complete(accounts: tuple[Account, ...]) -> None:
+            if revision != self._accounts_request:
+                return
+            current = self.accounts.currentItem()
+            selected = current.data(Qt.ItemDataRole.UserRole) if current else None
+            self.accounts.clear()
+            if not accounts:
+                self.account_status.setText("No saved accounts. Enter credentials to add an account.")
+            elif self.account_status.text().startswith("No saved accounts"):
+                self.account_status.clear()
+            for account in accounts:
+                suffix = " (active)" if account.active else ""
+                item = QListWidgetItem(f"{account.username}{suffix}")
+                item.setData(Qt.ItemDataRole.UserRole, account.id)
+                self.accounts.addItem(item)
+                if account.id == selected:
+                    self.accounts.setCurrentItem(item)
+
+        self._shell.submit(lambda token: all_accounts(), complete, self._warn)
+
+    def _warn(self, error: Exception) -> None:
+        QMessageBox.warning(self, "Settings", redactor.redact(str(error)))
+
+    def _set_account_pending(self, pending: bool) -> None:
+        for button in (self.save_account, self.activate, self.remove):
+            button.setEnabled(not pending)
+
+    def _save_account(self) -> None:
+        username, key = self.username.text().strip(), self.key.text().strip()
+        if not username or not key:
+            self._warn(TrackerError("Username and API key are both required."))
+            return
+        redactor.register(key)
+        save = self._services.foundation.accounts.save
+        self._set_account_pending(True)
+        self.username.setReadOnly(True)
+        self.key.setReadOnly(True)
+
+        def settle() -> None:
+            self._set_account_pending(False)
+            self.username.setReadOnly(False)
+            self.key.setReadOnly(False)
+
+        def complete(_: Account) -> None:
+            settle()
+            self.username.clear()
+            self.key.clear()
+            self.account_status.setText("Account saved.")
+            self._accounts_changed()
+
+        def failed(error: TrackerError) -> None:
+            settle()
+            self._warn(error)
+
+        self._shell.submit(lambda token: save(username, key, activate=False), complete, failed)
+
+    def _selected_account(self) -> tuple[int, str] | None:
+        item = self.accounts.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Accounts", "Select a saved account first.")
+            return None
+        return item.data(Qt.ItemDataRole.UserRole), item.text()
+
+    def _activate(self) -> None:
+        selected = self._selected_account()
+        if selected is None:
+            return
+        account_id, _ = selected
+        activate = self._services.foundation.accounts.activate
+        self._set_account_pending(True)
+
+        def complete(_: Account) -> None:
+            self._set_account_pending(False)
+            self._accounts_changed()
+
+        self._shell.submit(lambda token: activate(account_id), complete, self._account_failed)
+
+    def _remove(self) -> None:
+        selected = self._selected_account()
+        if selected is None:
+            return
+        account_id, name = selected
+        accounts = self._services.foundation.accounts
+        self._set_account_pending(True)
+
+        def confirm(counts: dict[str, int]) -> None:
+            details = "\n".join(f"• {category}: {count}" for category, count in counts.items() if count)
+            if not details:
+                details = "This account has no stored data yet."
+            reply = QMessageBox.question(
+                self, "Remove saved account",
+                f"Remove {name} and its stored account data?\n\n{details}\n\n"
+                "ROM files on disk will remain in place. Account removal cannot be undone.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)
+            if reply != QMessageBox.StandardButton.Yes:
+                self._set_account_pending(False)
+                return
+
+            def complete(_: None) -> None:
+                self._set_account_pending(False)
+                self._accounts_changed()
+
+            try:
+                self._shell.submit(lambda token: accounts.remove(account_id), complete,
+                                   self._account_failed)
+            except Cancelled:
+                self._set_account_pending(False)
+
+        self._shell.submit(lambda token: accounts.removal_counts(account_id), confirm,
+                           self._account_failed)
+
+    def _account_failed(self, error: TrackerError) -> None:
+        self._set_account_pending(False)
+        self._warn(error)
+        self._refresh_accounts()
+
+    def _accounts_changed(self) -> None:
+        self._refresh_accounts()
+        self._shell.notify_changes(frozenset({"accounts"}))
+
+    def _sync_profile(self) -> None:
+        display = self._shell.display()
+        if display.account is None:
+            self._warn(TrackerError("Add or select a displayed account before syncing your profile."))
+            return
+
+        def complete(_: object) -> None:
+            self._shell.notify_changes(frozenset({"progress"}))
+
+        def failed(error: TrackerError) -> None:
+            if not isinstance(error, Cancelled):
+                self._warn(error)
+
+        try:
+            handle = self._shell.coordinate("Sync Profile", self._services.sync.profile,
+                                            complete, failed, display=display)
+        except TrackerError as error:
+            self._warn(error)
+        else:
+            self._profile_job = handle.id
+            self.sync_button.setEnabled(False)
+            self.sync_status.setText("Syncing profile…")
+
+    def job_changed(self, snapshot: JobSnapshot) -> None:
+        if snapshot.id != self._profile_job:
+            return
+        if snapshot.state is JobState.RUNNING:
+            if snapshot.progress:
+                progress = snapshot.progress
+                count = f" {progress.completed}/{progress.total}" if progress.total is not None else ""
+                self.sync_status.setText(f"Syncing profile · {progress.phase}{count}")
+        else:
+            self._profile_job = None
+            self.sync_button.setEnabled(True)
+            self.sync_status.setText({
+                JobState.SUCCEEDED: "Profile synchronized.",
+                JobState.FAILED: "Profile sync failed. Try again.",
+                JobState.CANCELLED: "Profile sync cancelled. Completed work was kept.",
+            }[snapshot.state])
+
+    def _import(self) -> None:
+        from ..transfer.discovery import discover_legacy_database
+
+        self._shell.submit(lambda token: discover_legacy_database(),
+                           self._choose_legacy_source, self._warn)
+
+    def _choose_legacy_source(self, default_source: Path) -> None:
+        from ..transfer import LegacySource
+
+        file, _ = QFileDialog.getOpenFileName(
+            self, "Choose legacy database", str(default_source), "Databases (*.db *.sqlite *.sqlite3)")
+        if not file:
+            return
+        covers = QFileDialog.getExistingDirectory(self, "Choose legacy local covers (optional)")
+        source = LegacySource(Path(file), Path(covers) if covers else
+                              Path(file).parent.parent / "cache" / "local_covers")
+        importer = self._services.transfer.import_legacy
+
+        def complete(summary: "ImportSummary") -> None:
+            self.account_status.setText(
+                f"Import complete. Accounts: {summary.accounts}, requiring an API key: {summary.needs_key}. "
+                f"Games: {summary.games}, ROMs: {summary.installed_roms}, folders: {summary.folders}, "
+                f"lists: {summary.lists}, memberships: {summary.memberships}, "
+                f"completions: {summary.completions}, preferences: {summary.preferences}, "
+                f"emulators: {summary.emulators}, covers: {summary.covers}.")
+            self._shell.notify_changes(frozenset({
+                "accounts", "catalog", "progress", "lists", "roms", "emulators", "events", "artwork",
+            }))
+
+        self._shell.submit(lambda token: importer(source, token), complete, self._warn)
+
+    def _backup(self) -> None:
+        transfer = self._services.transfer
+        self.account_status.setText("Creating a private local backup…")
+        self._shell.submit(lambda token: transfer.backup(),
+                           lambda path: self.account_status.setText(
+                               f"Local backup saved to {path}. Keep this file private."), self._transfer_failed)
+
+    def _export(self) -> None:
+        transfer = self._services.transfer
+        self.account_status.setText("Exporting portable database…")
+        self._shell.submit(transfer.export, lambda path: self.account_status.setText(
+            f"Portable database exported to {path}."), self._transfer_failed)
+
+    def _transfer_failed(self, error: TrackerError) -> None:
+        self.account_status.setText("Database operation failed.")
+        self._warn(error)
+
+    def _restore_backup(self) -> None:
+        if self._restore is None:
+            return
+        file, _ = QFileDialog.getOpenFileName(self, "Choose backup to restore", "", "Databases (*.db *.sqlite *.sqlite3)")
+        if not file:
+            return
+        answer = QMessageBox.question(
+            self, "Restore local backup",
+            "Replace the current database with this backup? Current account and library data will "
+            "be replaced. Create a local backup first if you need to keep them.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Yes:
+            self._restore(Path(file))
+
+
+def create_settings(services: Services, shell: ShellPort) -> Page:
+    return Settings(services, shell)

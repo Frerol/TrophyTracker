@@ -21,16 +21,25 @@ class StorageTests(FoundationTest):
     def test_paths(self) -> None:
         """DATA-20 through DATA-23."""
         source = resolve_paths(packaged=False, source_root=self.paths.root)
-        self.assertEqual(source.database, self.paths.root / "database/retrocheevos.db")
-        self.assertEqual(source.local_cover(9), self.paths.root / "cache/local_covers/9.png")
-        packaged = resolve_paths(packaged=True, environ={
-            "LOCALAPPDATA": str(self.paths.root / "local"), "XDG_DATA_HOME": str(self.paths.root / "xdg")})
-        self.assertEqual(packaged.root, self.paths.root / "local/Retrocheevos")
-        self.assertEqual(resolve_paths(packaged=True, environ={}, home=self.paths.root).root,
-                         self.paths.root / ".retrocheevos")
-        self.assertFalse((self.paths.root / "local").exists())
-        self.assertEqual(source.backups, self.paths.database.parent / "backups")
-        self.assertEqual(source.exports, self.paths.database.parent / "exports")
+        root = self.paths.root / ".local-data"
+        self.assertEqual(source.database, root / "database/trophytracker.db")
+        self.assertEqual(source.log, root / "logs/trophytracker.log")
+        self.assertEqual(source.local_cover(9), root / "cache/local_covers/9.png")
+        self.assertEqual(source.backups, root / "database/backups")
+        self.assertEqual(source.exports, root / "database/exports")
+        env = {"LOCALAPPDATA": str(self.paths.root / "local"),
+               "XDG_DATA_HOME": str(self.paths.root / "xdg")}
+        for platform, base, fallback in (
+            ("linux", "xdg", ".local/share"),
+            ("win32", "local", "AppData/Local"),
+        ):
+            with self.subTest(platform=platform), patch("trophytracker.paths.sys.platform", platform):
+                self.assertEqual(resolve_paths(packaged=True, environ=env).root,
+                                 self.paths.root / base / "TrophyTracker")
+                self.assertEqual(resolve_paths(packaged=True, environ={}, home=self.paths.root).root,
+                                 self.paths.root / fallback / "TrophyTracker")
+                self.assertFalse((self.paths.root / base).exists())
+        self.assertFalse(root.exists())
 
     def test_native_schema_and_legacy_datetime(self) -> None:
         """DATA-19, DATA-81, DATA-89."""
@@ -43,7 +52,7 @@ class StorageTests(FoundationTest):
 
     def test_newer_and_unknown_databases_unchanged(self) -> None:
         """DATA-82."""
-        for version in (0, 99):
+        for version in (99, 0):
             path = self.paths.root / f"foreign-{version}.db"
             with closing(sqlite3.connect(path)) as db:
                 db.execute("CREATE TABLE unfamiliar (id INTEGER)")
@@ -52,6 +61,14 @@ class StorageTests(FoundationTest):
             with self.assertRaises(SchemaError):
                 Database(path).initialize()
             self.assertEqual(path.read_bytes(), original)
+            backups = list((path.parent / "backups").glob("*.db"))
+            if version == 99:
+                self.assertEqual(backups, [])
+            else:
+                self.assertEqual(len(backups), 1)
+                with closing(sqlite3.connect(backups[0])) as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM unfamiliar").fetchone()[0], 0)
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
 
     def test_migration_backup_rollback_and_retry(self) -> None:
         """DATA-72, DATA-73, DATA-83, DATA-84, DATA-90."""

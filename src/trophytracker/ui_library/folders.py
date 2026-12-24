@@ -1,0 +1,328 @@
+"""Shared ROM folder editor dialog and account-captured scan entry points."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem,
+    QMessageBox, QVBoxLayout, QWidget,
+)
+
+from ..domain import RomFolder
+from ..errors import BusyError, Cancelled, TrackerError
+from ..jobs import Cancellation
+from ..ui_shell.components import Button, FlowLayout, label
+from ..ui_shell.ports import Display, Services, ShellPort
+
+if TYPE_CHECKING:
+    from ..library import ScanResult
+
+ScanDelegate = Callable[[int | None, Path | None, int | None, Display], None]
+
+
+class FoldersDialog(QDialog):
+    """Manage one captured account's scan roots and start scans through the shell."""
+
+    scan_folder_requested = Signal(int)
+    scan_file_requested = Signal(int, object)
+
+    def __init__(self, services: Services, shell: ShellPort,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._services = services
+        self._shell = shell
+        self._display = shell.display()
+        self._account = self._display.account
+        self._folders: dict[int, RomFolder] = {}
+        self._console_names: dict[int, str] = {}
+        self._delegate: ScanDelegate | None = None
+        self._loaded = False
+        self._closed = False
+        self.finished.connect(self._mark_closed)
+        self.setWindowTitle("ROM folders")
+        self.resize(640, 420)
+        self.setAccessibleName("ROM folders")
+
+        layout = QVBoxLayout(self)
+        console_row = QHBoxLayout()
+        console_row.addWidget(label("Console"))
+        self.console = QComboBox()
+        self.console.setAccessibleName("Console")
+        self.console.setMaxVisibleItems(10)
+        self.console.addItem("Select a console", None)
+        console_row.addWidget(self.console, 1)
+        self.add_button = Button("Add folder", variant="primary")
+        self.add_button.clicked.connect(self._add_folder)
+        console_row.addWidget(self.add_button)
+        layout.addLayout(console_row)
+
+        self.folder_list = QListWidget()
+        self.folder_list.setAccessibleName("ROM folders")
+        self.folder_list.currentItemChanged.connect(lambda *_: self._update_actions())
+        layout.addWidget(self.folder_list, 1)
+
+        self.hint = label(
+            "No folders configured yet. Select a console, then choose Add folder for its ROMs."
+        )
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+
+        actions = FlowLayout()
+        self.remove_button = Button("Remove folder", variant="danger")
+        self.remove_button.setEnabled(False)
+        self.remove_button.clicked.connect(self._remove_selected)
+        self.scan_folder_button = Button("Scan this folder")
+        self.scan_folder_button.setEnabled(False)
+        self.scan_folder_button.clicked.connect(self._scan_selected)
+        self.scan_file_button = Button("Scan a ROM file")
+        self.scan_file_button.clicked.connect(self._scan_file)
+        actions.addWidget(self.remove_button)
+        actions.addWidget(self.scan_folder_button)
+        actions.addWidget(self.scan_file_button)
+        layout.addLayout(actions)
+
+        footer = QHBoxLayout()
+        note = label(
+            "Scanning indexes existing files in place and does not move or download ROMs. "
+            "ROM files are never deleted.",
+            "caption",
+        )
+        note.setWordWrap(True)
+        footer.addWidget(note, 1)
+        self.close_button = Button("Close")
+        self.close_button.clicked.connect(self.reject)
+        footer.addWidget(self.close_button)
+        layout.addLayout(footer)
+
+        self._update_actions()
+        self._reload_data()
+
+    def set_scan_delegate(self, delegate: ScanDelegate | None) -> None:
+        self._delegate = delegate
+
+    def _mark_closed(self, *_: object) -> None:
+        self._closed = True
+
+    def _reload_data(self) -> None:
+        account_id = self._account.id if self._account is not None else None
+        services = self._services
+
+        def work(token: Cancellation):
+            token.check()
+            names: dict[int, str] = {}
+            for console in services.foundation.catalog.consoles():
+                names[console.id] = console.name
+            for console in services.launch.configurable_consoles():
+                names.setdefault(console.id, console.name)
+            folders = (services.foundation.roms.folders(account_id)
+                       if account_id is not None else ())
+            token.check()
+            return names, folders
+
+        def complete(data: tuple[dict[int, str], tuple[RomFolder, ...]]) -> None:
+            if self._closed:
+                return
+            names, folders = data
+            self._console_names = names
+            self._folders = {folder.id: folder for folder in folders}
+            self._loaded = True
+            self._fill_consoles()
+            self._fill_folders()
+
+        def failed(error: TrackerError) -> None:
+            if not self._closed and not isinstance(error, Cancelled):
+                QMessageBox.warning(self, "ROM folders", str(error))
+
+        self._shell.submit(work, complete, failed)
+
+    def _fill_consoles(self) -> None:
+        selected = self.console.currentData()
+        items = sorted(((name, console_id) for console_id, name in self._console_names.items()),
+                       key=lambda item: (item[0].casefold(), item[1]))
+        blocker = QSignalBlocker(self.console)
+        try:
+            self.console.clear()
+            self.console.addItem("Select a console", None)
+            for name, console_id in items:
+                self.console.addItem(name, console_id)
+            index = self.console.findData(selected)
+            self.console.setCurrentIndex(index if index >= 0 else 0)
+            self.console.setMaxVisibleItems(10)
+        finally:
+            del blocker
+
+    def _fill_folders(self) -> None:
+        selected = self.folder_list.currentItem()
+        selected_id = selected.data(Qt.ItemDataRole.UserRole) if selected else None
+        self.folder_list.clear()
+        for folder in sorted(self._folders.values(), key=lambda item: (str(item.path).casefold(), item.id)):
+            if folder.console_id is None:
+                console_name = "Any console"
+            else:
+                console_name = self._console_names.get(folder.console_id,
+                                                       f"Console {folder.console_id}")
+            item = QListWidgetItem(f"{console_name}: {folder.path}")
+            item.setData(Qt.ItemDataRole.UserRole, folder.id)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{console_name}: {folder.path}")
+            self.folder_list.addItem(item)
+            if folder.id == selected_id:
+                self.folder_list.setCurrentItem(item)
+        self.hint.setVisible(not self._folders)
+        self._update_actions()
+
+    def _update_actions(self) -> None:
+        selected = self.folder_list.currentItem() is not None
+        self.remove_button.setEnabled(selected)
+        self.scan_folder_button.setEnabled(selected)
+
+    def _warning(self, message: str, title: str = "ROM folders") -> None:
+        QMessageBox.warning(self, title, message)
+
+    def _add_folder(self) -> None:
+        if self._account is None:
+            self._warning("Choose an account before adding ROM folders.")
+            return
+        console_id = self.console.currentData()
+        if console_id is None:
+            self._warning("Select a console before adding a folder.")
+            return
+        directory = QFileDialog.getExistingDirectory(self, "Choose ROM folder")
+        if not directory:
+            return
+        account_id = self._account.id
+        roms = self._services.foundation.roms
+        path = Path(directory)
+
+        def work(token: Cancellation) -> RomFolder:
+            token.check()
+            return roms.save_folder(account_id, path, console_id)
+
+        def complete(_: RomFolder) -> None:
+            if self._closed:
+                return
+            self._shell.notify_changes(frozenset({"roms"}))
+            self._refresh_folders()
+
+        def failed(error: TrackerError) -> None:
+            if not self._closed and not isinstance(error, Cancelled):
+                self._warning(str(error))
+
+        self._shell.submit(work, complete, failed)
+
+    def _refresh_folders(self) -> None:
+        if self._account is None:
+            return
+        account_id = self._account.id
+        roms = self._services.foundation.roms
+
+        def work(token: Cancellation):
+            token.check()
+            return roms.folders(account_id)
+
+        def complete(folders: tuple[RomFolder, ...]) -> None:
+            if self._closed:
+                return
+            self._folders = {folder.id: folder for folder in folders}
+            self._fill_folders()
+
+        def failed(error: TrackerError) -> None:
+            if not self._closed and not isinstance(error, Cancelled):
+                self._warning(str(error))
+
+        self._shell.submit(work, complete, failed)
+
+    def _remove_selected(self) -> None:
+        item = self.folder_list.currentItem()
+        if item is None:
+            return
+        if self._account is None:
+            self._warning("Choose an account before removing ROM folders.")
+            return
+        folder_id = int(item.data(Qt.ItemDataRole.UserRole))
+        account_id = self._account.id
+        roms = self._services.foundation.roms
+
+        def work(token: Cancellation) -> None:
+            token.check()
+            roms.remove_folder(account_id, folder_id)
+
+        def complete(_: None) -> None:
+            if self._closed:
+                return
+            self._shell.notify_changes(frozenset({"roms"}))
+            self._refresh_folders()
+
+        def failed(error: TrackerError) -> None:
+            if not self._closed and not isinstance(error, Cancelled):
+                self._warning(str(error))
+
+        self._shell.submit(work, complete, failed)
+
+    def _close_for_scan(self) -> None:
+        self.accept()
+
+    def _scan_selected(self) -> None:
+        item = self.folder_list.currentItem()
+        if item is None:
+            return
+        folder_id = int(item.data(Qt.ItemDataRole.UserRole))
+        self._close_for_scan()
+        if self._delegate is not None:
+            self._delegate(folder_id, None, None, self._display)
+        else:
+            self._fallback_scan(folder_id=folder_id)
+
+    def _scan_file(self) -> None:
+        if self._account is None:
+            self._warning("Choose an account before scanning a ROM file.")
+            return
+        console_id = self.console.currentData()
+        if console_id is None:
+            self._warning("Select a console before choosing a ROM file.")
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "Choose ROM file", "", "All files (*)")
+        if not filename:
+            return
+        path = Path(filename)
+        self._close_for_scan()
+        if self._delegate is not None:
+            self._delegate(None, path, int(console_id), self._display)
+        else:
+            self._fallback_scan(path=path, console_id=int(console_id))
+
+    def _fallback_scan(self, *, folder_id: int | None = None, path: Path | None = None,
+                       console_id: int | None = None) -> None:
+        library = self._services.library
+        if path is not None and console_id is not None:
+            name = "Scan ROM file"
+            work = lambda ctx: library.scan_file(ctx, path, console_id)
+        elif folder_id is not None:
+            name = "Scan ROM folder"
+            work = lambda ctx: library.scan(ctx, folder_id=folder_id)
+        else:
+            return
+
+        def complete(_: "ScanResult") -> None:
+            self._shell.notify_changes(frozenset({"roms", "artwork"}))
+
+        def failed(error: TrackerError) -> None:
+            if not self._closed and not isinstance(error, Cancelled):
+                QMessageBox.warning(self, name, str(error))
+
+        try:
+            self._shell.coordinate(name, work, complete, failed, display=self._display)
+        except BusyError as error:
+            QMessageBox.warning(self, name, str(error))
+        except Cancelled:
+            pass
+        except TrackerError as error:
+            QMessageBox.warning(self, name, str(error))
+
+
+def create_folders_dialog(services: Services, shell: ShellPort, parent: QWidget) -> QDialog:
+    """Create the shared ROM folder editor for the currently displayed account."""
+    return FoldersDialog(services, shell, parent)

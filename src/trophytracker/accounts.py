@@ -11,12 +11,8 @@ from .errors import NotFoundError, StorageError, ValidationError
 from .paths import AppPaths
 
 _log = logging.getLogger(__name__)
-VAULT_SERVICE = "Retrocheevos"
-IMPORTED_VAULT_SERVICE = "TrophyTracker.Imported"
-
-
-def _service(isolated: bool) -> str:
-    return IMPORTED_VAULT_SERVICE if isolated else VAULT_SERVICE
+VAULT_SERVICE = "TrophyTracker"
+IMPORTED_VAULT_SERVICE = VAULT_SERVICE
 
 _REMOVAL_COUNTS = (
     ("game completions", "completion"),
@@ -91,7 +87,7 @@ class Accounts:
             key = row["fallback"]
             if not key:
                 try:
-                    key = self._vault.get(_service(row["isolated_vault"]), row["username"]) or ""
+                    key = self._vault.get(VAULT_SERVICE, row["username"]) or ""
                 except Exception:
                     _log.warning("Could not read from the credential vault")
             redactor.register(key)
@@ -110,17 +106,16 @@ class Accounts:
         with self._db.credentials_lock:
             with self._db.transaction(write=True) as db:
                 row = db.execute(
-                    """INSERT INTO account(username,fallback,isolated_vault)
-                    VALUES (?,?,EXISTS(SELECT 1 FROM isolated_username WHERE username=?))
-                    ON CONFLICT(username) DO UPDATE SET fallback=excluded.fallback RETURNING id,isolated_vault""",
-                    (username, key, username)).fetchone()
+                    """INSERT INTO account(username,fallback) VALUES (?,?)
+                    ON CONFLICT(username) DO UPDATE SET fallback=excluded.fallback RETURNING id""",
+                    (username, key)).fetchone()
                 account_id = row["id"]
                 db.execute("DELETE FROM credential_deletion WHERE username=?", (username,))
                 if activate:
                     db.execute("UPDATE account SET active=0 WHERE active=1")
                     db.execute("UPDATE account SET active=1 WHERE id=?", (account_id,))
             _log.info("Saved account %d", account_id)
-            if self._move(account_id, username, key, row["isolated_vault"]):
+            if self._move(account_id, username, key):
                 self._compact()
             self._retry_deletions()
             return self.get(account_id)
@@ -162,10 +157,9 @@ class Accounts:
             with self._db.transaction(write=True) as db:
                 account = self.get(account_id)
                 rom_ids = [row[0] for row in db.execute("SELECT id FROM rom WHERE account_id=?", (account_id,))]
-                isolated = db.execute("SELECT isolated_vault FROM account WHERE id=?", (account_id,)).fetchone()[0]
                 db.execute("DELETE FROM account WHERE id=?", (account_id,))
-                db.execute("INSERT OR REPLACE INTO credential_deletion VALUES (?,?,?)",
-                           (account.username, timestamp(self._clock()), isolated))
+                db.execute("INSERT OR REPLACE INTO credential_deletion(username,created_at) VALUES (?,?)",
+                           (account.username, timestamp(self._clock())))
             _log.info("Removed account %d", account_id)
             for rom_id in rom_ids:
                 try:
@@ -178,19 +172,19 @@ class Accounts:
         self._require_outer_commit()
         with self._db.credentials_lock:
             with self._db.transaction() as db:
-                rows = db.execute("SELECT id,username,fallback,isolated_vault FROM account WHERE fallback<>''").fetchall()
+                rows = db.execute("SELECT id,username,fallback FROM account WHERE fallback<>''").fetchall()
             moved = 0
-            for account_id, username, key, isolated in rows:
-                moved += self._move(account_id, username, key, isolated)
+            for account_id, username, key in rows:
+                moved += self._move(account_id, username, key)
             if moved:
                 self._compact()
             self._retry_deletions()
             return moved
 
-    def _move(self, account_id: int, username: str, key: str, isolated: bool) -> bool:
+    def _move(self, account_id: int, username: str, key: str) -> bool:
         redactor.register(key)
         try:
-            self._vault.set(_service(isolated), username, key)
+            self._vault.set(VAULT_SERVICE, username, key)
         except Exception:
             _log.warning("Credential vault write deferred")
             return False
@@ -211,12 +205,12 @@ class Accounts:
     def _retry_deletions(self) -> None:
         try:
             with self._db.transaction() as db:
-                deletions = db.execute("SELECT username,isolated_vault FROM credential_deletion").fetchall()
-            for username, isolated in deletions:
+                deletions = db.execute("SELECT username FROM credential_deletion").fetchall()
+            for (username,) in deletions:
                 with self._db.transaction(write=True) as db:
                     if db.execute("SELECT 1 FROM account WHERE username=?", (username,)).fetchone() is None:
                         try:
-                            self._vault.delete(_service(isolated), username)
+                            self._vault.delete(VAULT_SERVICE, username)
                         except Exception:
                             _log.warning("Credential vault deletion deferred")
                             continue

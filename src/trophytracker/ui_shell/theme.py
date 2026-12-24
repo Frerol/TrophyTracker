@@ -1,0 +1,128 @@
+"""Shared desktop palette, typography and semantic widget styling."""
+import logging
+from pathlib import Path
+
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PySide6.QtWidgets import QApplication
+
+COLORS = {
+    "background": "#14121C", "sidebar": "#0F0D16", "panel": "#1E1B2B",
+    "raised": "#2A2540", "hover": "#332D4D", "input": "#181524",
+    "track": "#2E2A44", "divider": "#3A3555", "outline": "#726A99",
+    "text": "#ECE9F5", "secondary": "#A9A4BD", "disabled": "#6E6886",
+    "on_gold": "#1A1408", "gold": "#F5B83D", "gold_hover": "#F8C963",
+    "gold_pressed": "#D99E28", "gold_soft": "#3A2F1C",
+    "turquoise": "#3DD6C3", "turquoise_hover": "#7BE5D8",
+    "danger": "#FF8A8A", "danger_soft": "#3A1E27",
+    "outline_raised": "#827AA9", "inactive_text": "#A29AB4",
+}
+SIDEBAR_WIDTH = 220
+PAGE_MARGINS = (32, 28, 32, 28)
+CARD_GAP = 16
+
+_RULES = """
+QWidget {{ color: {text}; font-size: 14px; }}
+QMainWindow, QDialog, QWidget[role="page"] {{ background: {background}; }}
+QFrame[role="sidebar"] {{ background: {sidebar}; }}
+QFrame[role="panel"] {{ background: {panel}; border: 2px solid transparent; border-radius: 12px; }}
+QLabel[role="title"] {{ font-family: "@display@"; font-size: 28px; font-weight: bold; }}
+QLabel[role="heading"] {{ font-family: "@display@"; font-size: 16px; }}
+QLabel[role="metric"] {{ font-family: "@display@"; font-size: 32px; font-weight: bold; }}
+QLabel[role="brand"] {{ font-family: "@display@"; font-size: 20px; font-weight: bold; }}
+QLabel[role="secondary"] {{ color: {secondary}; font-size: 13px; }}
+QLabel[role="caption"] {{ color: {secondary}; font-size: 12px; font-weight: 600; }}
+QLabel[role="pill"] {{ background: {raised}; border-radius: 18px; padding: 5px 10px;
+                      font-size: 12px; font-weight: 600; }}
+QLabel[role="pill"][tone="gold"] {{ background: {gold_soft}; color: {gold}; }}
+QLabel[role="pill"][tone="danger"] {{ background: {danger_soft}; color: {danger}; }}
+QLabel[role="pill"][tone="success"] {{ color: {turquoise}; }}
+QPushButton, QToolButton, QComboBox, QLineEdit {{
+    min-height: 40px; padding: 0 10px; border: 2px solid {outline}; border-radius: 8px;
+}}
+QPushButton, QToolButton {{ background: {raised}; border-color: {outline_raised}; }}
+QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
+QPushButton:pressed, QToolButton:pressed {{ background: {input}; }}
+QPushButton[compact="true"], QToolButton[compact="true"] {{ min-height: 36px; }}
+QPushButton[variant="primary"] {{ background: {gold}; color: {on_gold}; border-color: transparent; }}
+QPushButton[variant="primary"]:hover {{ background: {gold_hover}; }}
+QPushButton[variant="primary"]:pressed {{ background: {gold_pressed}; }}
+QPushButton[variant="ghost"] {{ background: transparent; color: {turquoise}; border-color: transparent; }}
+QPushButton[variant="ghost"]:hover {{ background: {raised}; color: {turquoise_hover}; }}
+QPushButton[variant="ghost"]:pressed {{ background: {panel}; }}
+QPushButton[variant="danger"] {{ background: {danger_soft}; color: {danger}; }}
+QPushButton[variant="danger"]:hover {{ background: {hover}; }}
+QPushButton[variant="danger"]:pressed {{ background: {input}; }}
+QPushButton[variant="chip"] {{ min-height: 32px; border-radius: 18px; }}
+QPushButton[variant="chip"]:checked {{ background: {gold_soft}; color: {gold}; border-color: {gold}; }}
+QPushButton[variant="nav"] {{ text-align: left; border-color: transparent; background: transparent; }}
+QPushButton[variant="nav"]:hover {{ background: {hover}; }}
+QPushButton[variant="nav"]:checked {{ background: {raised}; border-left-color: {gold}; }}
+QPushButton:disabled, QToolButton:disabled {{ background: {panel}; color: {inactive_text}; border-color: {divider}; }}
+QLineEdit, QComboBox, QAbstractItemView {{
+    background: {input}; border: 2px solid {outline}; border-radius: 8px;
+    selection-background-color: {raised}; selection-color: {text};
+}}
+QLineEdit[invalid="true"] {{ border-color: {danger}; }}
+QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus,
+QAbstractItemView:focus, QPushButton[variant="nav"]:focus, QPushButton[variant="primary"]:focus,
+QPushButton[variant="ghost"]:focus, QPushButton[variant="danger"]:focus,
+QPushButton[variant="chip"]:focus, QPushButton[variant="chip"]:checked:focus {{
+    border-color: {turquoise};
+}}
+QMenu, QToolTip {{ background: {panel}; color: {text}; border: 2px solid {outline};
+                   border-radius: 8px; padding: 4px; }}
+QMenu::item {{ padding: 8px 24px; }}
+QMenu::item:selected {{ background: {hover}; }}
+QMenu::item:disabled {{ color: {inactive_text}; }}
+QScrollArea {{ border: none; background: transparent; }}
+QScrollBar {{ background: transparent; border: none; margin: 0; }}
+QScrollBar:vertical {{ width: 10px; }}
+QScrollBar:horizontal {{ height: 10px; }}
+QScrollBar::handle {{ background: {disabled}; border-radius: 5px; }}
+QScrollBar::handle:vertical {{ min-height: 28px; }}
+QScrollBar::handle:horizontal {{ min-width: 18px; }}
+QScrollBar::handle:hover {{ background: {secondary}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QProgressBar {{ border: none; border-radius: 4px; background: {track}; }}
+QProgressBar::chunk {{ background: {gold}; border-radius: 4px; }}
+QProgressBar[mode="softcore"]::chunk {{ background: {turquoise}; }}
+"""
+
+
+def apply_theme(app: QApplication, assets: Path) -> None:
+    """Load bundled font faces and apply the dark theme to all windows."""
+    log = logging.getLogger(__name__)
+    loaded = set()
+    for family, weights in (("Inter", ("Regular", "Medium", "SemiBold", "Bold")),
+                            ("SpaceGrotesk", ("Medium", "Bold"))):
+        for weight in weights:
+            path = assets / "fonts" / f"{family}-{weight}.ttf"
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id < 0:
+                log.warning("Could not load bundled font %s", path.name)
+            else:
+                loaded.update(QFontDatabase.applicationFontFamilies(font_id))
+    available = set(QFontDatabase.families())
+    fallback = next((family for family in ("Noto Sans", "Segoe UI") if family in available),
+                    app.font().family())
+    body = "Inter" if "Inter" in loaded else fallback
+    display = "Space Grotesk" if "Space Grotesk" in loaded else body
+    font = QFont()
+    font.setFamilies([body, "Noto Sans", "Segoe UI"])
+    font.setPixelSize(14)
+    app.setStyle("Fusion")
+    app.setFont(font)
+    palette = QPalette()
+    for role, token in {
+        "Window": "background", "Base": "input", "AlternateBase": "panel",
+        "WindowText": "text", "Text": "text", "ButtonText": "text", "Button": "raised",
+        "Highlight": "hover", "HighlightedText": "text", "Link": "turquoise",
+        "ToolTipBase": "panel", "ToolTipText": "text", "PlaceholderText": "secondary",
+        "Accent": "turquoise",
+    }.items():
+        palette.setColor(getattr(QPalette.ColorRole, role), QColor(COLORS[token]))
+    for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText):
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(COLORS["inactive_text"]))
+    app.setPalette(palette)
+    app.setStyleSheet(_RULES.format(**COLORS).replace("@display@", display))

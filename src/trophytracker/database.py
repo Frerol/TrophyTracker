@@ -58,7 +58,7 @@ def write_snapshot(source: sqlite3.Connection, destination: Path) -> Path:
 
 def automatic_backup(source: sqlite3.Connection, directory: Path) -> Path:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return write_snapshot(source, directory / f"retrocheevos-{stamp}-{uuid4().hex}.db")
+    return write_snapshot(source, directory / f"trophytracker-{stamp}-{uuid4().hex}.db")
 
 
 def _prune(directory: Path) -> None:
@@ -106,14 +106,14 @@ class Database:
                     "SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")}
                 if version > SCHEMA_VERSION:
                     raise SchemaError("This database requires a newer TrophyTracker version.")
-                if (version == 0 and tables) or (
-                    version != 0 and (version not in MIGRATIONS or "tracker_format" not in tables)
+                if version == 0 and tables:
+                    self._backup_before_upgrade(db)
+                if (version or tables) and (
+                    "tracker_format" not in tables or (version != 0 and version not in MIGRATIONS)
                 ):
                     raise SchemaError("Unrecognized database. Use legacy import for historical data.")
-                if version and version < SCHEMA_VERSION:
-                    directory = self.path.parent / "backups"
-                    automatic_backup(db, directory)
-                    _prune(directory)
+                if 0 < version < SCHEMA_VERSION:
+                    self._backup_before_upgrade(db)
                 if version == 0:
                     self._apply(db, tuple(MIGRATIONS))
                 else:
@@ -127,6 +127,11 @@ class Database:
             if isinstance(error, SchemaError):
                 raise
             raise SchemaError("Could not initialize the database. Check storage access and restart.") from None
+
+    def _backup_before_upgrade(self, db: sqlite3.Connection) -> None:
+        directory = self.path.parent / "backups"
+        automatic_backup(db, directory)
+        _prune(directory)
 
     def _apply(self, db: sqlite3.Connection, versions: tuple[int, ...]) -> None:
         db.execute("BEGIN IMMEDIATE")

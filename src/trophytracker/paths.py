@@ -18,7 +18,7 @@ class AppPaths:
 
     @property
     def database(self) -> Path:
-        return self.root / "database" / "retrocheevos.db"
+        return self.root / "database" / "trophytracker.db"
 
     @property
     def backups(self) -> Path:
@@ -30,7 +30,7 @@ class AppPaths:
 
     @property
     def log(self) -> Path:
-        return self.root / "logs" / "retrocheevos.log"
+        return self.root / "logs" / "trophytracker.log"
 
     @property
     def crash_log(self) -> Path:
@@ -51,10 +51,18 @@ def resolve_paths(*, packaged: bool | None = None, source_root: Path | None = No
     if packaged is None:
         packaged = bool(getattr(sys, "frozen", False))
     if not packaged:
-        return AppPaths(source_root if source_root is not None
-                        else Path(__file__).resolve().parents[2])
+        project = source_root if source_root is not None else Path(__file__).resolve().parents[2]
+        return AppPaths(project / ".local-data")
     env = os.environ if environ is None else environ
-    base = env.get("LOCALAPPDATA") or env.get("XDG_DATA_HOME")
-    if base:
-        return AppPaths(Path(base) / "Retrocheevos")
-    return AppPaths((home if home is not None else Path.home()) / ".retrocheevos")
+    if sys.platform == "win32":
+        local = env.get("LOCALAPPDATA")
+        if local:
+            return AppPaths(Path(local) / "TrophyTracker")
+        fallback = Path("AppData") / "Local"
+    else:
+        xdg = Path(env.get("XDG_DATA_HOME") or "")
+        if xdg.is_absolute():
+            return AppPaths(xdg / "TrophyTracker")
+        fallback = Path(".local") / "share"
+    user_home = home if home is not None else Path.home()
+    return AppPaths(user_home / fallback / "TrophyTracker")

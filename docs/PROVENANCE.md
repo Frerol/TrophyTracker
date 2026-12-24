@@ -16,3 +16,11 @@ Limits: the implementation sessions have network access to reach their model
 providers, so not using public copies of the earlier code relies on the rules
 in `AGENTS.md`. Models may also have seen public code during training. This
 record documents the process; it is not a legal opinion.
+
+## Files brought from the earlier project
+
+- `assets/branding/`: icons, wordmark and illustration created for TrophyTracker
+  by its maintainer; none existed in RetroCheevos.
+- `assets/fonts/`: Inter and Space Grotesk, SIL Open Font License (texts included).
+- `tools/rahasher/`: RetroAchievements' RAHasher, GPL-3.0, with its license and
+  source notices. It runs as a separate program.

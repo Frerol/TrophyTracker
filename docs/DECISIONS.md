@@ -5,28 +5,31 @@
   creation applies the chain in one transaction and upgrades apply one
   transaction per version, following a verified backup. Historical layouts from
   the existing application enter through the read-only import flow. A file
-  without the native sentinel must never be migrated in place. If the historical
-  file occupies the default database path, the import workflow needs a separate
-  native target and must preserve the source in place.
+  without the native sentinel must never be migrated in place. An unversioned
+  database with an existing layout is backed up before validating its format.
+  The legacy importer discovers historical locations on demand and validates a
+  private copy, including committed WAL data when present. If the source
+  changes during copying or has a rollback journal with content, import asks
+  the user to close the source application and retry.
 - Window geometry and dismissed release version are global per the specification
   README. Library and Continue Playing cover sizes are account-scoped.
   Historical account preferences remain available to export. An imported
   active account can seed missing global window and update values.
-- Standard credentials use the prescribed `Retrocheevos` service. The import
-  contract requires read-only access to that same service on the source system.
-  A newly imported username is isolated under `TrophyTracker.Imported` for
-  later native vault operations on that profile. Preserve that isolation on
-  removal and re-add. Existing target accounts retain their credential binding
-  and key during import. Local backups can contain fallback credentials.
+- Native and imported credentials use the `TrophyTracker` vault service.
+  Imported keys are staged in the native fallback and reconciled through the
+  normal startup path. Existing target accounts retain their key during
+  import. The legacy importer reads the historical service on demand. Local
+  backups can contain fallback credentials.
+- When Windows lacks `LOCALAPPDATA`, use `AppData/Local` under the user's
+  home. On Linux, an unset, empty, or relative `XDG_DATA_HOME` uses the
+  per-user XDG default.
 - Usernames preserve case and use exact identity. List names use Unicode casefold
   after trimming. A Blocked list has a stable identity independent of its name.
   The service supports renaming it under DATA-50. The baseline Lists toolbar
   disables that action per GUI-LST-2. If a custom list already uses the default
   name during recovery, choose the first available numbered Blocked name.
-- Scans preserve manual matches unless two known digests prove the content
-  changed, following the specification README. Explicit verification preserves
-  manual matches under LIB-22 even when it discovers a different digest.
-  Returning to automatic is an explicit edit. Absolute ROM paths are normalized
+- Rescans and verification preserve manual matches even when the digest changes
+  under DATA-7 / DATA-9 in the errata. Returning to automatic is an explicit edit. Absolute ROM paths are normalized
   lexically with the native OS case rules. Symlink targets do not define index
   identity. An imported Windows path can be retained on Linux without treating it
   as a Linux file. Blocked matched games are hidden in Library per LIB-24 and

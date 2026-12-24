@@ -43,6 +43,75 @@ class RepositoryTests(FoundationTest):
         catalog.save_games([Game(1, 5, "Álpha again")])
         self.assertEqual(catalog.game(1).median_seconds, 0)
 
+    def test_zero_achievement_catalog_metadata_is_persisted(self) -> None:
+        """SYNC-21, LIB-30, GUI-LIB-20."""
+        catalog = self.app.catalog
+        self.assertFalse(catalog.game(7).has_achievements)
+        catalog.replace_hashes(1, ["retained"], NOW)
+        self.index("Alpha.gba", 1)
+        catalog.save_games([Game(1, 5, "Updated", icon="/icon.png", has_achievements=False, catalog_sync=NOW)])
+        saved = catalog.game(1)
+        self.assertEqual((saved.title, saved.icon, saved.catalog_sync), ("Updated", "/icon.png", NOW))
+        self.assertEqual(saved.median_seconds, 0)
+        self.assertFalse(saved.has_achievements)
+        self.assertEqual(catalog.hashes(1), ("retained",))
+        self.assertEqual(catalog.hash_matches("retained"), ())
+        self.assertEqual(catalog.total(), 2)
+        self.assertEqual([row.game.id for row in catalog.search(self.alice, CatalogFilter(console_id=5))], [2])
+        for kind in (MetadataKind.HASHES, MetadataKind.MEDIAN):
+            self.assertEqual(catalog.backfill_queue(self.alice, kind, NOW, force=True), (2, 3))
+        self.assertEqual(self.app.roms.entries(self.alice), ())
+
+    def test_continue_playing_includes_unknown_progress_and_uses_newest_copy(self) -> None:
+        """GUI-HOME-8."""
+        roms = self.app.roms
+        self.index("older-alpha.gba", 1)
+        recent = self.index("newer-alpha.gba", 1)
+        other = self.index("bravo.gba", 2)
+        self.index("no-set.gba", 7)
+        self.index("unmatched.gba", None)
+        roms.record_launch(self.alice, other.id, NOW)
+        roms.record_launch(self.alice, recent.id, NOW + timedelta(days=1))
+        entries = roms.continue_playing(self.alice, 50)
+        self.assertEqual([entry.game.id if entry.game else None for entry in entries], [1, 2, None])
+        self.assertIsNone(entries[0].completion)
+        self.assertEqual(len(entries[0].copies), 2)
+        for index in range(50):
+            self.index(f"unmatched-{index}.gba", None)
+        self.assertEqual(len(roms.continue_playing(self.alice, 100)), 50)
+
+    def test_library_in_progress_prefers_known_counts(self) -> None:
+        """GUI-LIB-7, GUI-LIB-20."""
+        for game_id in (1, 2, 3, 4):
+            self.index(f"{game_id}.gba", game_id)
+        self.app.progress.save_completions(self.alice, [
+            Completion(1, 0, unlocked=1, total=5),
+            Completion(2, 40),
+            Completion(3, 40, award="mastered", unlocked=1, total=5),
+        ])
+        entries = self.app.roms.entries(self.alice, status=LibraryStatus.IN_PROGRESS)
+        self.assertEqual({entry.game.id for entry in entries}, {1, 2})
+        self.assertEqual({entry.game.id for entry in self.app.roms.entries(self.alice)}, {1, 2, 3, 4})
+
+    def test_forgetting_copies_keeps_cover_files_and_roms(self) -> None:
+        """DATA-23, GUI-LIB-14."""
+        roms = self.app.roms
+        copies = (self.index("unmatched.gba", None), self.index("a.gba", 1), self.index("b.gba", 1))
+        for copy in copies:
+            copy.path.write_bytes(b"rom")
+            cover = self.paths.local_cover(copy.id)
+            cover.parent.mkdir(parents=True, exist_ok=True)
+            cover.write_bytes(b"cover")
+        self.assertFalse(roms.forget_copy(self.bob, copies[0].id))
+        self.assertTrue(roms.forget_copy(self.alice, copies[0].id))
+        self.assertFalse(roms.forget_copy(self.alice, copies[0].id))
+        self.assertEqual(roms.forget_game(self.alice, 1), 2)
+        self.assertEqual(roms.copies(self.alice), ())
+        self.app.accounts.remove(self.alice)
+        for copy in copies:
+            self.assertEqual(copy.path.read_bytes(), b"rom")
+            self.assertEqual(self.paths.local_cover(copy.id).read_bytes(), b"cover")
+
     def test_lists_and_blocking_across_views(self) -> None:
         """DATA-50 through DATA-56, LIB-24."""
         lists = self.app.lists
@@ -109,12 +178,17 @@ class RepositoryTests(FoundationTest):
         self.assertIsNone(catalog.metadata_fetch(2, MetadataKind.MEDIAN))
 
     def test_rom_reindex_scope_and_manual_state(self) -> None:
-        """DATA-6 through DATA-12, LIB-21, LIB-22, LIB-27."""
+        """DATA-6 through DATA-12, LIB-02, LIB-21, LIB-22, LIB-27."""
         roms = self.app.roms
         root = self.paths.root
         folder = roms.save_folder(self.alice, root / "a/../games", 5)
         self.assertEqual(roms.save_folder(self.alice, root / "games").id, folder.id)
-        self.assertNotEqual(roms.save_folder(self.bob, root / "games").id, folder.id)
+        self.assertEqual(roms.save_folder(self.alice, root / "games").console_id, 5)
+        self.assertNotEqual(roms.save_folder(self.bob, root / "games", 5).id, folder.id)
+        with self.assertRaises(ValidationError):
+            roms.save_folder(self.alice, root / "new")
+        imported = self.app.import_store.folder(self.alice, root / "legacy", None)
+        self.assertIsNone(next(item.console_id for item in roms.folders(self.alice) if item.id == imported))
         first = self.index("Game (Rev 2).gba", 1)
         roms.set_match(self.alice, first.id, 2, manual=True)
         roms.record_launch(self.alice, first.id, NOW)
@@ -125,8 +199,13 @@ class RepositoryTests(FoundationTest):
         verified = roms.save_scan(self.alice, first.path, 5, "new", Fingerprint(3, 4), NOW, 1,
                                   verification=True)
         self.assertEqual((verified.manual, verified.game_id), (True, 2))
-        changed = self.index(first.path.name, 1, "different")
-        self.assertEqual((changed.manual, changed.game_id), (False, 1))
+        changed = roms.save_scan(self.alice, first.path, 1234, "different", Fingerprint(5, 6),
+                                 NOW + timedelta(days=1), 1)
+        self.assertEqual((changed.id, changed.manual, changed.game_id), (first.id, True, 2))
+        self.assertEqual((changed.console_id, changed.detected_at, changed.last_launch), (5, NOW, NOW))
+        self.assertEqual((changed.digest, changed.fingerprint), ("different", Fingerprint(5, 6)))
+        automatic = roms.set_match(self.alice, first.id, 1, manual=False)
+        self.assertEqual((automatic.manual, automatic.game_id), (False, 1))
         self.assertEqual(roms.copies(self.bob), ())
         self.assertEqual(roms.entries(self.alice, text="rev 2")[0].copies[0].id, first.id)
         unmatched = self.index("Tidal_Trip (Rev 2).gba", None)
@@ -170,11 +249,12 @@ class RepositoryTests(FoundationTest):
             progress.save_completions(self.alice, [Completion(1, 100)])
 
     def test_events_baseline_survive_interruption_and_read_is_durable(self) -> None:
-        """SYNC-35 through SYNC-38, SYNC-42."""
+        """SYNC-35 through SYNC-38, SYNC-42, GUI-ACCT-7, GUI-HOME-17."""
         catalog, progress = self.app.catalog, self.app.progress
         self.assertEqual(progress.finish_event_discovery(self.alice, [5], NOW), 0)
         catalog.save_games([Game(90, 101, "A new event")])
         self.assertEqual(progress.notices(self.alice), ())
+        self.app.accounts.activate(self.bob)
         self.assertEqual(progress.finish_event_discovery(self.alice, [5, 90], NOW), 1)
         self.assertEqual(progress.notices(self.alice, unread_only=True)[0].game_id, 90)
         self.assertEqual(progress.notices(self.bob), ())

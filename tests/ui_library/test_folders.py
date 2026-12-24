@@ -1,0 +1,195 @@
+"""ROM folder editor dialog tests."""
+from __future__ import annotations
+
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+from trophytracker.ui_library import create_folders_dialog
+from .support import LibraryGuiCase
+
+
+class FolderDialogTests(LibraryGuiCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.add_console(5, "Game Boy Advance")
+        self.add_console(3, "Super Nintendo")
+        self.add_console(4, "Game Boy")
+        self.folder_dir = self.root / "roms-folder"
+        self.folder_dir.mkdir()
+        self.rom_file = self.folder_dir / "Game.gba"
+        self.rom_file.write_bytes(b"rom")
+        self.dialog = None
+
+    def open_dialog(self):
+        dialog = create_folders_dialog(self.services, self.window, self.window)
+        self.dialog = dialog
+        self.addCleanup(dialog.close)
+        dialog.open()
+        self.poll(lambda: dialog.console.count() == 4)
+        return dialog
+
+    def test_folders_dialog_layout_add_update_remove(self) -> None:
+        """GUI-LIB-2, GUI-DLG-1, GUI-DLG-2, GUI-DLG-4, LIB-02."""
+        dialog = self.open_dialog()
+        self.assertEqual(dialog.windowTitle(), "ROM folders")
+        self.assertEqual((dialog.width(), dialog.height()), (640, 420))
+        self.assertEqual(dialog.console.maxVisibleItems(), 10)
+        self.assertEqual(dialog.console.currentData(), None)
+        self.assertFalse(dialog.hint.isHidden())
+        self.assertFalse(dialog.remove_button.isEnabled())
+        self.assertFalse(dialog.scan_folder_button.isEnabled())
+        self.assertTrue(dialog.scan_file_button.isEnabled())
+        self.assertEqual(dialog.folder_list.accessibleName(), "ROM folders")
+        from PySide6.QtWidgets import QLabel
+        self.assertTrue(any("does not move" in item.text()
+                            for item in dialog.findChildren(QLabel)))
+
+        with patch.object(QMessageBox, "warning") as warning:
+            dialog.add_button.click()
+            self.poll(lambda: warning.called)
+            self.assertIn("Select a console", warning.call_args.args[2])
+        self.assertEqual(self.foundation.roms.folders(self.alice.id), ())
+
+        dialog.console.setCurrentIndex(dialog.console.findData(5))
+        with patch.object(QFileDialog, "getExistingDirectory",
+                          return_value=str(self.folder_dir)):
+            dialog.add_button.click()
+        self.poll(lambda: len(self.foundation.roms.folders(self.alice.id)) == 1)
+        folder = self.foundation.roms.folders(self.alice.id)[0]
+        self.assertEqual(folder.console_id, 5)
+        self.assertEqual(folder.path, self.folder_dir)
+        self.poll(lambda: dialog.folder_list.count() == 1)
+        self.assertEqual(dialog.folder_list.item(0).text(),
+                         f"Game Boy Advance: {self.folder_dir}")
+        self.assertTrue(dialog.hint.isHidden())
+        self.assertFalse(dialog.remove_button.isEnabled())
+        dialog.folder_list.setCurrentRow(0)
+        self.poll(lambda: dialog.remove_button.isEnabled()
+                  and dialog.scan_folder_button.isEnabled())
+
+        # Re-adding the same root updates its console instead of duplicating it.
+        dialog.console.setCurrentIndex(dialog.console.findData(3))
+        with patch.object(QFileDialog, "getExistingDirectory",
+                          return_value=str(self.folder_dir)):
+            dialog.add_button.click()
+        self.poll(lambda: self.foundation.roms.folders(self.alice.id)[0].console_id == 3)
+        self.assertEqual(len(self.foundation.roms.folders(self.alice.id)), 1)
+        self.poll(lambda: dialog.folder_list.count() == 1)
+        self.poll(lambda: dialog.folder_list.item(0).text().startswith("Super Nintendo: "))
+
+        dialog.folder_list.setCurrentRow(0)
+        dialog.remove_button.click()
+        self.poll(lambda: len(self.foundation.roms.folders(self.alice.id)) == 0)
+        self.assertTrue(self.rom_file.exists())
+        self.poll(lambda: dialog.folder_list.count() == 0)
+        self.assertFalse(dialog.hint.isHidden())
+        self.assertFalse(dialog.remove_button.isEnabled())
+        self.assertFalse(dialog.scan_folder_button.isEnabled())
+
+    def test_folders_dialog_requires_console_and_captures_account(self) -> None:
+        """GUI-LIB-2, LIB-02: console is required and the opening account is captured."""
+        dialog = self.open_dialog()
+        with patch.object(QFileDialog, "getExistingDirectory") as picker:
+            with patch.object(QMessageBox, "warning") as warning:
+                dialog.add_button.click()
+                self.assertTrue(warning.called)
+            picker.assert_not_called()
+
+        dialog.console.setCurrentIndex(dialog.console.findData(5))
+        self.window._select_account(self.bob.id)
+        self.poll(lambda: self.window.display().account is not None
+                  and self.window.display().account.id == self.bob.id)
+        with patch.object(QFileDialog, "getExistingDirectory",
+                          return_value=str(self.folder_dir)):
+            dialog.add_button.click()
+        self.poll(lambda: len(self.foundation.roms.folders(self.alice.id)) == 1)
+        self.assertEqual(self.foundation.roms.folders(self.bob.id), ())
+
+    def test_folders_dialog_scan_actions_require_selection_and_console(self) -> None:
+        """GUI-LIB-2 errata, GUI-LIB-3, GUI-DLG-1."""
+        dialog = self.open_dialog()
+        dialog.console.setCurrentIndex(dialog.console.findData(5))
+        with patch.object(QFileDialog, "getExistingDirectory",
+                          return_value=str(self.folder_dir)):
+            dialog.add_button.click()
+        self.poll(lambda: dialog.folder_list.count() == 1)
+        calls = []
+        display = self.window.display()
+        dialog.set_scan_delegate(
+            lambda folder_id, path, console_id, shown: calls.append(
+                (folder_id, path, console_id, shown.account.id)))
+        dialog.folder_list.setCurrentRow(0)
+        self.poll(lambda: dialog.scan_folder_button.isEnabled())
+        dialog.scan_folder_button.click()
+        self.poll(lambda: len(calls) == 1)
+        folder = self.foundation.roms.folders(self.alice.id)[0]
+        self.assertEqual(calls[0], (folder.id, None, None, self.alice.id))
+        self.assertFalse(dialog.isVisible())
+
+        # A file scan is offered without a folder selection but requires a console.
+        dialog2 = create_folders_dialog(self.services, self.window, self.window)
+        self.addCleanup(dialog2.close)
+        dialog2.open()
+        self.poll(lambda: dialog2.console.count() == 4)
+        dialog2.console.setCurrentIndex(0)
+        with patch.object(QMessageBox, "warning") as warning:
+            with patch.object(QFileDialog, "getOpenFileName") as picker:
+                dialog2.scan_file_button.click()
+                self.assertTrue(warning.called)
+                self.assertIn("Select a console", warning.call_args.args[2])
+            picker.assert_not_called()
+        calls2 = []
+        dialog2.set_scan_delegate(
+            lambda folder_id, path, console_id, shown: calls2.append(
+                (folder_id, path, console_id)))
+        dialog2.console.setCurrentIndex(dialog2.console.findData(5))
+        with patch.object(QFileDialog, "getOpenFileName",
+                          return_value=(str(self.rom_file), "")):
+            dialog2.scan_file_button.click()
+        self.poll(lambda: len(calls2) == 1)
+        self.assertEqual(calls2[0], (None, self.rom_file, 5))
+        self.assertFalse(dialog2.isVisible())
+
+    def test_folders_dialog_without_delegate_routes_scan_through_coordinator(self) -> None:
+        """GUI-LIB-2, GUI-LIB-3, GUI-STATE-4: standalone dialog sets single-job work."""
+        dialog = self.open_dialog()
+        dialog.console.setCurrentIndex(dialog.console.findData(5))
+        with patch.object(QFileDialog, "getExistingDirectory",
+                          return_value=str(self.folder_dir)):
+            dialog.add_button.click()
+        self.poll(lambda: dialog.folder_list.count() == 1)
+        folder = self.foundation.roms.folders(self.alice.id)[0]
+        dialog.folder_list.setCurrentRow(0)
+        self.poll(lambda: dialog.scan_folder_button.isEnabled())
+        dialog.scan_folder_button.click()
+        self.poll(lambda: self.library.scan_calls == [folder.id])
+        self.assertFalse(dialog.isVisible())
+
+    def test_folders_dialog_warns_busy_without_starting_second_job(self) -> None:
+        """GUI-STATE-4, GUI-LIB-3: busy warning names the running job."""
+        from threading import Event
+        release = Event()
+        self.addCleanup(release.set)
+        self.window.coordinate("Sync Everything", lambda ctx: release.wait(1),
+                               lambda _: None, lambda _: None,
+                               display=self.window.display())
+        dialog = self.open_dialog()
+        dialog.console.setCurrentIndex(dialog.console.findData(5))
+        with patch.object(QFileDialog, "getExistingDirectory",
+                          return_value=str(self.folder_dir)):
+            dialog.add_button.click()
+        self.poll(lambda: dialog.folder_list.count() == 1)
+        dialog.folder_list.setCurrentRow(0)
+        self.poll(lambda: dialog.scan_folder_button.isEnabled())
+        with patch.object(QMessageBox, "warning") as warning:
+            dialog.scan_folder_button.click()
+            self.poll(lambda: warning.called)
+            self.assertIn("Sync Everything", warning.call_args.args[2])
+        self.assertEqual(self.library.scan_calls, [])
+        release.set()
+        self.poll(lambda: self.window._dispatcher.idle)

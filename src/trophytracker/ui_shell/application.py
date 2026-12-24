@@ -1,0 +1,193 @@
+"""Desktop composition, exclusive data-root ownership and offline restore."""
+from collections.abc import Callable, Sequence
+import ctypes
+import logging
+from pathlib import Path
+import sys
+from typing import TypeVar
+
+from PySide6.QtCore import QEventLoop, QLockFile, QSize, Qt, QTimer
+from PySide6.QtGui import QIcon, QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from .. import __version__
+from ..accounts import KeyringVault
+from ..diagnostics import configure_logging, enable_native_crash_log, redactor
+from ..domain import Account
+from ..errors import StorageError, TrackerError
+from ..foundation import open_foundation
+from ..jobs import Cancellation
+from ..paths import AppPaths, resolve_paths
+from .dispatch import Dispatcher
+from .ports import Services
+from .settings import create_settings
+from .theme import apply_theme
+from .window import MainWindow, WindowState, _retained_workers
+
+T = TypeVar("T")
+_log = logging.getLogger(__name__)
+_late_owner: QLockFile | None = None
+
+
+def _asset_root() -> Path:
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[3])) / "assets"
+
+
+def _icon(assets: Path) -> QIcon:
+    directory = assets / "branding"
+
+    def read(token: Cancellation) -> tuple[QImage, ...]:
+        fallback = QImage(str(directory / "icon.png"))
+        images = []
+        for size in (16, 24, 32, 48, 64, 128, 256):
+            token.check()
+            path = directory / f"trophytracker-{size}.png"
+            image = QImage(str(path))
+            if image.isNull() or image.size() != QSize(size, size):
+                _log.warning("Could not load icon variant %s", path.name)
+                if not fallback.isNull():
+                    image = fallback.scaled(size, size, mode=Qt.TransformationMode.SmoothTransformation)
+            if not image.isNull():
+                images.append(image)
+        return tuple(images)
+
+    icon = QIcon()
+    for image in _background(read):
+        icon.addPixmap(QPixmap.fromImage(image))
+    _log.info("Application icon source %s, dimensions %s, packaged %s", directory,
+              ", ".join(str(size.width()) for size in icon.availableSizes()),
+              bool(getattr(sys, "frozen", False)))
+    return icon
+
+
+def _background(work: Callable[[Cancellation], T]) -> T:
+    loop = QEventLoop()
+    dispatcher = Dispatcher(1)
+    result: list[T] = []
+    errors: list[TrackerError] = []
+
+    def success(value: T) -> None:
+        result.append(value)
+        loop.quit()
+
+    def failure(error: TrackerError) -> None:
+        errors.append(error)
+        loop.quit()
+
+    dispatcher.submit(work, success, failure)
+    timer = QTimer(interval=15)
+    timer.timeout.connect(lambda: dispatcher.drain(lambda _: True))
+    timer.start()
+    loop.exec()
+    timer.stop()
+    dispatcher.shutdown()
+    if errors:
+        raise errors[0]
+    return result[0]
+
+
+def _prepare(paths: AppPaths) -> tuple[Services, tuple[Account, ...], WindowState, str]:
+    from ..artwork import Artwork
+    from ..launch import Launch, child_environment
+    from ..library import Library, RomHasher, suggest_title
+    from ..sync import Sync, WebApi
+    from ..transfer import Transfer
+
+    foundation = open_foundation(paths)
+    library = Library(foundation, RomHasher(foundation.paths, child_environment))
+    services = Services(foundation, library, Sync(foundation, WebApi(), library.rematch_unmatched),
+                        Artwork(foundation, suggest_title), Launch(foundation),
+                        Transfer(foundation, KeyringVault()))
+    with foundation.database.transaction():
+        return (services, foundation.accounts.all(), WindowState.read(foundation.preferences),
+                foundation.preferences.text("update.dismissed_version", ""))
+
+
+def _pages(services: Services, shell: MainWindow) -> dict:
+    from ..ui_catalog import create_explorer, create_lists
+    from ..ui_home import create_home
+    from ..ui_library import create_library
+
+    settings = create_settings(services, shell)
+    settings.set_restore_handler(shell.request_restore)
+    return {
+        "home": create_home(services, shell, create_explorer(services, shell)),
+        "library": create_library(services, shell),
+        "lists": create_lists(services, shell),
+        "settings": settings,
+    }
+
+
+def _acquire(paths: AppPaths, lock: QLockFile) -> None:
+    try:
+        paths.root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise StorageError("Could not prepare the TrophyTracker data directory.") from None
+    if not lock.tryLock(0):
+        raise StorageError("Could not acquire the TrophyTracker data directory. "
+                           "Close any other instance and check directory permissions.")
+    configure_logging(paths)
+    enable_native_crash_log(paths)
+
+
+def _windows_identity() -> None:
+    if sys.platform == "win32":
+        identity = "TrophyTracker.App.v2"
+        if ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(identity) != 0:
+            _log.warning("Could not set the Windows application identity %s", identity)
+        else:
+            _log.info("Windows application identity %s", identity)
+
+
+def run(argv: Sequence[str] | None = None) -> int:
+    """Run the GUI with storage startup and restore completed off the Qt thread."""
+    app = QApplication(list(sys.argv if argv is None else argv))
+    app.setApplicationName("TrophyTracker")
+    app.setApplicationVersion(__version__)
+    app.setDesktopFileName("TrophyTracker")
+    app.setQuitOnLastWindowClosed(False)
+    paths = resolve_paths()
+    owner = QLockFile(str(paths.root / ".trophytracker.lock"))
+    owner.setStaleLockTime(0)
+    try:
+        _background(lambda token: _acquire(paths, owner))
+        _windows_identity()
+        services, accounts, state, dismissed = _background(lambda token: _prepare(paths))
+        assets = _asset_root()
+        apply_theme(app, assets)
+        icon = _icon(assets)
+        app.setWindowIcon(icon)
+        while True:
+            window = MainWindow(services, accounts, state, dismissed, icon, _pages)
+            window.apply_window_state()
+            app.setQuitOnLastWindowClosed(True)
+            window.show()
+            code = app.exec()
+            if window.restore_source is None:
+                return code
+            if window.restore_timed_out:
+                QMessageBox.warning(None, "Restore backup",
+                                    "Background work is still stopping. Restart TrophyTracker and try again.")
+                return 1
+            source, target = window.restore_source, services.foundation.paths.database
+            window.deleteLater()
+            app.setQuitOnLastWindowClosed(False)
+            from ..transfer import restore_offline
+
+            try:
+                _background(lambda token: restore_offline(source, target))
+            except TrackerError as error:
+                QMessageBox.warning(None, "Restore backup", redactor.redact(str(error)))
+            services, accounts, state, dismissed = _background(lambda token: _prepare(paths))
+    except (TrackerError, ImportError) as error:
+        message = (str(error) if isinstance(error, TrackerError)
+                   else "A required TrophyTracker component could not be loaded.")
+        _log.error("Application startup failed: %s", redactor.redact(str(error)))
+        QMessageBox.critical(None, "TrophyTracker startup failed", redactor.redact(message))
+        return 1
+    finally:
+        if _retained_workers:
+            global _late_owner
+            _late_owner = owner
+        else:
+            _background(lambda token: owner.unlock())

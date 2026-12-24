@@ -53,6 +53,7 @@ or opens the application database.
 | `catalog`, `progress` | Console, game, achievement, hash and median metadata, completion, awards and event discovery |
 | `lists`, `roms`, `emulators` | List memberships, shared Blocked predicate, index and folders, emulator configuration |
 | `maintenance`, `import_store` | Native backup/export primitives and normalized legacy write boundary |
+| `child_process` | Host environment and serialized Windows child creation |
 | `jobs`, `foundation` | Coordinated work, cooperative cancellation and dependency construction |
 
 Catalog search is a local read. `Catalog.search(..., CatalogFilter(explorer=True))`
@@ -316,8 +317,9 @@ the service enforces response, decode and cache budgets. Use
 `suggest(title, candidates, cutoff=0.45)` for library artwork fallback. Cover
 selection verifies ownership and unmatched status before publishing and checks
 the record again at publication. Coordinate cover publication with the database
-write transaction so forgetting a copy and removing an account cannot leave
-an orphan. File deletion remains governed by the repository/account service.
+write transaction so it only publishes a cover for a still-indexed copy.
+Forgetting copies leaves cover files in place. Account removal attempts to
+delete the covers that belong to its still-indexed copies.
 
 ### Emulators + launch — `trophytracker.launch`
 
@@ -371,9 +373,9 @@ tracks process liveness by the retained process handle. Process creation is
 the success point. `session` returns a live launch only for the requested
 account. Diagnostics include the missing path or unconfigured console where
 applicable. Hashing and launch use the same host environment adapter. On
-Windows the owning implementation restores DLL search state while spawning
-and restores the application's bundle state afterward. Serialize this around
-all packaged subprocesses that need host settings.
+Windows, use the foundation's `spawn_child` for emulator, Dolphin and Flatpak
+process creation so they share the same lock. The launch package's
+`child_environment` remains the public adapter for the hasher constructor.
 
 ### Legacy import + backup — `trophytracker.transfer`
 
@@ -420,7 +422,9 @@ UI edits. Use standard repositories for additive writes and merge optional
 catalog and emulator fields using existing typed records. Never import
 source credential deletion intents. Any source key reader uses the old
 `Retrocheevos` service read-only. Do not call normal account save, remove or
-reconciliation inside the merge. Prepare covers off to the side, check IDs at
+reconciliation inside the merge. Settings uses
+`trophytracker.transfer.discovery.discover_legacy_database() -> Path` on a
+worker to suggest a source for the explicit import. Prepare covers off to the side, check IDs at
 publication and preserve existing choices. Report cover publication failures
 and allow repeat import to fill missing covers.
 
@@ -765,6 +769,11 @@ class AppPaths:
 def resolve_paths(*, packaged: bool | None=None, source_root: Path | None=None, environ: Mapping[str, str] | None=None, home: Path | None=None) -> AppPaths: ...
 ```
 
+Source runs use `.local-data/` inside the project. Packaged runs use the
+platform's per-user data directory with a `TrophyTracker` subdirectory.
+The database and main log are `database/trophytracker.db` and
+`logs/trophytracker.log`.
+
 ### `trophytracker.diagnostics`
 
 ```python
@@ -777,6 +786,24 @@ redactor = Redactor()
 def configure_logging(paths: AppPaths, *, stream: TextIO | None=None) -> None: ...
 def enable_native_crash_log(paths: AppPaths) -> None: ...
 ```
+
+### `trophytracker.child_process`
+
+```python
+def child_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]: ...
+def spawn_child(argv: Sequence[str | os.PathLike[str]], *,
+                env: Mapping[str, str] | None = None, **options: Any) -> subprocess.Popen[Any]: ...
+```
+
+`child_environment` copies the parent or supplied environment and restores the
+host library settings on frozen Linux. `spawn_child` uses that environment by
+default. Pass an explicit `env` if the caller already prepared a child
+environment. Other keyword options, such as pipe configuration, are forwarded
+to `Popen`. Use an argv sequence and leave shell evaluation disabled. On
+frozen Windows the helper holds a process-wide lock while resetting the DLL
+directory, spawning, and restoring the PyInstaller bundle directory, including
+when process creation fails. Do any waiting or cancellation after spawn returns.
+See [PyInstaller's external program guidance](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html#launching-external-programs-from-the-frozen-application).
 
 ### `trophytracker.database`
 
@@ -799,8 +826,8 @@ class Database:
 ### `trophytracker.accounts`
 
 ```python
-VAULT_SERVICE = 'Retrocheevos'
-IMPORTED_VAULT_SERVICE = 'TrophyTracker.Imported'
+VAULT_SERVICE = 'TrophyTracker'
+IMPORTED_VAULT_SERVICE = VAULT_SERVICE
 class Vault(Protocol):
     def get(self, service: str, username: str) -> str | None: ...
     def set(self, service: str, username: str, key: str) -> None: ...
@@ -923,6 +950,12 @@ class Roms:
     def continue_playing(self, account_id: int, limit: int) -> tuple[LibraryEntry, ...]: ...
 
 ```
+
+Creating a scan root through `Roms.save_folder` requires a console. Omitting
+the console for an existing root retains its settings. Import roots with no
+console through `ImportStore.folder`. When `save_scan` updates an existing
+copy, it retains its console, detection time, launch time and manual match.
+Both forget methods remove index records only.
 
 ### `trophytracker.emulators`
 

@@ -42,10 +42,9 @@ class ImportStore:
         with self._db.credentials_lock, self._db.transaction(write=True) as db:
             row = db.execute("SELECT id FROM account WHERE username=?", (username,)).fetchone()
             if row is None:
-                db.execute("INSERT OR IGNORE INTO isolated_username VALUES (?)", (username,))
                 row = db.execute(
-                    """INSERT INTO account(username,fallback,last_sync,isolated_vault)
-                    VALUES (?,?,?,1) RETURNING id""", (username, key, timestamp(last_sync))).fetchone()
+                    """INSERT INTO account(username,fallback,last_sync)
+                    VALUES (?,?,?) RETURNING id""", (username, key, timestamp(last_sync))).fetchone()
                 db.execute("DELETE FROM credential_deletion WHERE username=?", (username,))
             elif last_sync is not None:
                 db.execute("UPDATE account SET last_sync=COALESCE(last_sync,?) WHERE id=?",

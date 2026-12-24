@@ -1,6 +1,5 @@
 """Indexed paths and folders, including matched library read models."""
 from datetime import datetime
-import logging
 import os
 from pathlib import Path
 import re
@@ -8,11 +7,8 @@ import re
 from .catalog import BLOCKED, _COMPLETION, _catalog_row
 from .database import Database, read_time, timestamp
 from .domain import Fingerprint, LibraryEntry, LibraryStatus, RomCopy, RomFolder
-from .errors import NotFoundError, StorageError, ValidationError
+from .errors import NotFoundError, ValidationError
 from .paths import AppPaths
-
-_log = logging.getLogger(__name__)
-
 
 def normalize_path(path: Path) -> Path:
     if not path.is_absolute():
@@ -41,7 +37,6 @@ def _folder(row) -> RomFolder:
 class Roms:
     def __init__(self, db: Database, paths: AppPaths) -> None:
         self._db = db
-        self._paths = paths
 
     def _console(self, db, console_id: int | None) -> None:
         if console_id is not None:
@@ -57,9 +52,13 @@ class Roms:
         path = normalize_path(path)
         key = os.path.normcase(str(path))
         with self._db.transaction(write=True) as db:
-            self._console(db, console_id)
-            row = db.execute("SELECT id FROM folder WHERE account_id IS ? AND path_key=?",
+            row = db.execute("SELECT * FROM folder WHERE account_id IS ? AND path_key=?",
                              (account_id, key)).fetchone()
+            if console_id is None:
+                if row is not None:
+                    return _folder(row)
+                raise ValidationError("Choose a console for the scan folder.")
+            self._console(db, console_id)
             if row is not None:
                 return _folder(db.execute("UPDATE folder SET path=?,console_id=? WHERE id=? RETURNING *",
                                           (str(path), console_id, row[0])).fetchone())
@@ -99,19 +98,18 @@ class Roms:
         with self._db.transaction(write=True) as db:
             if not db.execute("SELECT 1 FROM account WHERE id=?", (account_id,)).fetchone():
                 raise NotFoundError("The account no longer exists.")
+            existing = db.execute(
+                """UPDATE rom SET digest=?, game_id=CASE WHEN manual THEN game_id ELSE ? END,
+                size=?, mtime_ns=? WHERE account_id=? AND path_key=? RETURNING *""",
+                (new_digest, game_id, fingerprint.size, fingerprint.mtime_ns, account_id, key)).fetchone()
+            if existing is not None:
+                return _rom(existing)
             self._console(db, console_id)
-            old = db.execute("SELECT * FROM rom WHERE account_id=? AND path_key=?", (account_id, key)).fetchone()
-            preserve = old is not None and old["manual"] and (
-                verification or old["digest"] is None or new_digest is None or old["digest"].lower() == new_digest)
-            manual = bool(preserve)
-            match = old["game_id"] if preserve else game_id
             return _rom(db.execute(
-                """INSERT INTO rom(account_id,path,path_key,console_id,digest,game_id,detected_at,size,mtime_ns,manual)
-                VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,path_key) DO UPDATE SET
-                path=excluded.path,console_id=excluded.console_id,digest=excluded.digest,game_id=excluded.game_id,
-                detected_at=excluded.detected_at,size=excluded.size,mtime_ns=excluded.mtime_ns,manual=excluded.manual
-                RETURNING *""", (account_id, str(path), key, console_id, new_digest, match,
-                                 timestamp(detected_at), fingerprint.size, fingerprint.mtime_ns, manual)).fetchone())
+                """INSERT INTO rom(account_id,path,path_key,console_id,digest,game_id,detected_at,size,mtime_ns)
+                VALUES (?,?,?,?,?,?,?,?,?) RETURNING *""",
+                (account_id, str(path), key, console_id, new_digest, game_id, timestamp(detected_at),
+                 fingerprint.size, fingerprint.mtime_ns)).fetchone())
 
     def set_match(self, account_id: int, rom_id: int, game_id: int | None, *, manual: bool) -> RomCopy:
         with self._db.transaction(write=True) as db:
@@ -135,18 +133,9 @@ class Roms:
             db.execute("UPDATE rom SET last_launch=? WHERE id=?", (timestamp(launched_at), rom_id))
 
     def _forget(self, account_id: int, *, rom_id: int | None = None, game_id: int | None = None) -> int:
-        if self._db.in_transaction:
-            raise StorageError("Forgetting ROMs requires an independent transaction.")
         with self._db.transaction(write=True) as db:
-            ids = [row[0] for row in db.execute(
-                """DELETE FROM rom WHERE account_id=? AND (id=? OR game_id=?) RETURNING id""",
-                (account_id, rom_id, game_id))]
-        for item in ids:
-            try:
-                self._paths.local_cover(item).unlink(missing_ok=True)
-            except OSError:
-                _log.warning("Could not delete the local cover for ROM %d", item)
-        return len(ids)
+            return db.execute("DELETE FROM rom WHERE account_id=? AND (id=? OR game_id=?)",
+                              (account_id, rom_id, game_id)).rowcount
 
     def forget_copy(self, account_id: int, rom_id: int) -> bool:
         return bool(self._forget(account_id, rom_id=rom_id))
@@ -195,9 +184,8 @@ class Roms:
             return (finished, -recency(entry), -(progress.percentage if progress else 0),
                     entry.title.casefold(), entry.copies[0].id)
 
-        entries = [item for item in self.entries(account_id)
-                   if item.game is None or item.completion is not None]
-        return tuple(sorted(entries, key=ordering)[:max(0, limit)])
+        entries = sorted(self.entries(account_id), key=ordering)
+        return tuple(entries[:max(0, min(limit, 50))])
 
 
 def _matches_status(entry: LibraryEntry, status: LibraryStatus) -> bool:

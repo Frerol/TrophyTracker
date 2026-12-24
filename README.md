@@ -4,6 +4,13 @@ TrophyTracker is a clean-room RetroAchievements desktop companion for Linux
 and Windows. The shared foundation is implemented. Application services and
 the Qt interface are assigned in the [architecture](docs/ARCHITECTURE.md).
 
+Source runs store data in the project's `.local-data/` directory. Packaged
+runs store data in `$XDG_DATA_HOME/TrophyTracker` on Linux (defaulting to
+`~/.local/share/TrophyTracker`) and `%LOCALAPPDATA%/TrophyTracker` on Windows.
+The database lives at `database/trophytracker.db`, the rotating app log at
+`logs/trophytracker.log`, and the credential vault service is `TrophyTracker`.
+Use **Import legacy data** in Settings to copy data from an earlier installation.
+
 Run the offline unit suite using the project's Python 3.12+ environment.
 
 ```sh
