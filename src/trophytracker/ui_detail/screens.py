@@ -8,6 +8,7 @@ from ..artwork import ArtRequest
 from ..domain import DetailAchievement, ModeUnlock
 from ..ui_home.widgets import image_slot, scroll_area
 from ..ui_shell.components import Button, Panel, status_pill
+from ..ui_shell.console_labels import console_abbreviation
 from ..ui_shell.ports import AchievementRoute, Display, Services, ShellPort
 from .badges import BadgeTable, badge_request
 from .page import DetailPage, date_text, external, plain
@@ -25,6 +26,23 @@ def points_text(points: int | None) -> str:
     return f"{points} points" if points is not None else "Points unavailable"
 
 
+def summary_text(earned: int | None, total: int | None,
+                 earned_points: int | None, total_points: int | None) -> str:
+    """Describe known progress without presenting unknown counts as zero."""
+    if earned is None and total is None and earned_points is None and total_points is None:
+        return "Progress not loaded yet"
+    parts = []
+    if earned is not None and total is not None:
+        parts.append(f"{earned}/{total} achievements")
+    else:
+        parts.append("Achievements unavailable")
+    if earned_points is not None and total_points is not None:
+        parts.append(f"{earned_points}/{total_points} points")
+    else:
+        parts.append("Points unavailable")
+    return " · ".join(parts)
+
+
 def set_tone(widget, tone: str) -> None:
     widget.setProperty("tone", tone)
     widget.style().unpolish(widget)
@@ -38,7 +56,7 @@ class GamePage(DetailPage):
         self._shown_mode = True
         header = Panel()
         header_layout = QHBoxLayout(header)
-        self.cover = image_slot(112, "No cover")
+        self.cover = image_slot(112, "")
         self.cover.setAccessibleName("Game cover")
         header_layout.addWidget(self.cover)
         metadata = QVBoxLayout()
@@ -87,6 +105,8 @@ class GamePage(DetailPage):
         self.filter = QComboBox()
         self.filter.setAccessibleName("Achievement filter")
         self.filter.addItems(("All", "Unlocked", "Missing"))
+        widest = self.filter.fontMetrics().horizontalAdvance("Unlocked (999)")
+        self.filter.setMinimumWidth(widest + 56)
         self.filter.currentIndexChanged.connect(self._render_rows)
         controls.addWidget(self.filter)
         self.sort = QComboBox()
@@ -149,9 +169,11 @@ class GamePage(DetailPage):
         self.title.setText(local.game.title)
         self.console.setText(local.console)
         self.community.setVisible(local.progress.forum_topic is not None)
-        cover = local.progress.cover
-        request = ArtRequest("game", 112, game=local.game, console_name=local.console, fragment=cover)
-        self._load_art(self.cover, request, "No cover")
+        abbreviation = console_abbreviation(local.game.console_id, local.console)
+        request = ArtRequest("rom", 112, game=local.game, rom=local.copy,
+                             console_name=local.console, title=local.game.title,
+                             fragment=local.progress.cover)
+        self._load_art(self.cover, request, abbreviation)
         self._render_rows()
 
     def _discussion(self) -> None:
@@ -172,19 +194,20 @@ class GamePage(DetailPage):
         missing = tuple(row for row in rows if row.mode(hard).unlocked is False)
         known = progress.checked_at is not None and len(unlocked) + len(missing) == len(rows)
         has_points = progress.checked_at is not None and all(row.points is not None for row in rows)
-        total = len(rows) if progress.checked_at is not None else _UNAVAILABLE
-        earned = len(unlocked) if known else _UNAVAILABLE
-        earned_points = sum(row.points for row in unlocked) if known and has_points else _UNAVAILABLE
-        total_points = sum(row.points for row in rows) if has_points else _UNAVAILABLE
-        self.metrics.setText(f"{earned}/{total} achievements  ·  {earned_points}/{total_points} points")
+        loaded = progress.checked_at is not None
+        total = len(rows) if loaded else None
+        earned = len(unlocked) if known else None
+        earned_points = sum(row.points for row in unlocked) if known and has_points else None
+        total_points = sum(row.points for row in rows) if has_points else None
+        self.metrics.setText(summary_text(earned, total, earned_points, total_points))
         self.bar.setVisible(known and bool(rows))
         if known and rows:
             self.bar.setValue(round(100 * len(unlocked) / len(rows)))
             self.bar.setAccessibleName(f"{self.mode.currentText()} progress, {len(unlocked)} of {len(rows)}")
         filter_names = ("All", "Unlocked", "Missing")
-        counts = (total, earned, len(missing) if known else _UNAVAILABLE)
+        counts = (total, earned, len(missing) if known else None)
         for index, (name, count) in enumerate(zip(filter_names, counts)):
-            self.filter.setItemText(index, f"{name} ({count})")
+            self.filter.setItemText(index, f"{name} ({count})" if count is not None else name)
         selected = (rows, unlocked, missing)[self.filter.currentIndex()]
         if self.sort.currentIndex() == 1:
             selected = tuple(sorted(selected, key=lambda row: (row.points is None, -(row.points or 0))))

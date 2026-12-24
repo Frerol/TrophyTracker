@@ -1,6 +1,7 @@
 """Shared account, cache and game actions for contextual detail screens."""
 from dataclasses import replace
 from datetime import UTC, datetime
+import re
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -34,6 +35,14 @@ def date_text(value: datetime | None) -> str:
     if value is None:
         return "No unlock date recorded"
     return value.strftime("%Y-%m-%d %H:%M %Z").rstrip()
+
+
+_ENDPOINT = re.compile(r"\bAPI_[A-Za-z0-9_-]+\.php\b")
+
+
+def user_error_text(error: TrackerError) -> str:
+    """Hide Web API endpoint names while preserving a user-facing reason."""
+    return _ENDPOINT.sub("RetroAchievements", str(error)).strip()
 
 
 def freshness(value: datetime | None) -> str:
@@ -187,11 +196,11 @@ class DetailPage(Page):
             if isinstance(error, AuthenticationError):
                 message = "RetroAchievements could not authenticate this account. Check its API key in Settings."
             elif isinstance(error, RateLimitError):
-                message = str(error)
+                message = user_error_text(error)
             elif isinstance(error, RequestError):
-                message = f"Unable to refresh progress. {error}"
+                message = f"Unable to refresh progress. {user_error_text(error)}"
             else:
-                message = str(error)
+                message = user_error_text(error)
             progress = self.local.progress
             if not progress.achievements and progress.checked_at is None:
                 message += " The achievement list is not available offline."

@@ -7,7 +7,7 @@ order and status.
 
 - [x] Foundation, sync, library, artwork, emulators, interface
 - [x] Legacy import, checked against a copy of a real database (2026-12-23)
-- [ ] Game and achievement detail screens
+- [x] Game and achievement detail screens
 - [ ] Use with a real account: sync, scan and launching a game
 - [ ] Linux AppImage
 - [ ] Windows build and native validation

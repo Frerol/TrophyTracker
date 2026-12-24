@@ -7,7 +7,9 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import (
+    QApplication, QLineEdit, QStyle, QStyleOptionComboBox, QVBoxLayout,
+)
 
 from tests.support import FoundationTest, NOW
 from trophytracker.database import Database
@@ -18,6 +20,7 @@ from trophytracker.launch import Launch
 from trophytracker.sync import Sync
 from trophytracker.ui_detail import AchievementPage, GamePage
 from trophytracker.ui_detail.data import read_local
+from trophytracker.ui_detail.screens import summary_text
 from trophytracker.ui_shell.ports import AchievementRoute, GameRoute, Page, Services
 from trophytracker.ui_shell.window import MainWindow, WindowState
 
@@ -275,14 +278,70 @@ class DetailWindowTests(DetailFixture):
         self.assertEqual(open_url.call_args.args[0].toString(), "https://retroachievements.org/achievement/35")
 
     def test_cold_offline_and_authentication_feedback(self) -> None:
-        """PLAN-GAME-5."""
+        """PLAN-GAME-5, PLAN-GAME-6."""
+        self.window.resize(1024, 720)
         self.api.error = AuthenticationError("Failed")
         self.window.open_game(GameRoute(GAME))
         page = self.window._active_page()
         self.wait(lambda: "not available offline" in page.status.text())
         self.assertIn("Check its API key", page.status.text())
-        self.assertIn("Unavailable", page.metrics.text())
+        self.assertEqual(page.metrics.text(), "Progress not loaded yet")
+        self.assertEqual([page.filter.itemText(index) for index in range(page.filter.count())],
+                         ["All", "Unlocked", "Missing"])
+        APP.processEvents()
+        option = QStyleOptionComboBox()
+        page.filter.initStyleOption(option)
+        edit_width = page.filter.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField,
+            page.filter).width()
+        self.assertGreaterEqual(edit_width, page.filter.fontMetrics().horizontalAdvance("Unlocked (999)"))
         self.assertIsNone(self.app.progress.game_detail(self.alice, GAME))
+
+    def test_partial_unknown_summary_never_shows_zero(self) -> None:
+        """PLAN-GAME-6."""
+        self.api.data["Achievements"]["1"].pop("Points")
+        self.cache()
+        self.api.error = RequestError("Offline")
+        page = self.open_game()
+        self.assertIn("achievements", page.metrics.text())
+        self.assertIn("Points unavailable", page.metrics.text())
+        self.assertNotIn("/0 points", page.metrics.text())
+        self.assertNotIn("Unavailable/Unavailable", page.metrics.text())
+        self.assertEqual(summary_text(34, 42, None, 500), "34/42 achievements · Points unavailable")
+        self.assertEqual(summary_text(None, None, 100, 500), "Achievements unavailable · 100/500 points")
+        self.assertEqual(summary_text(None, None, None, None), "Progress not loaded yet")
+
+    def test_game_cover_uses_library_request_and_console_placeholder(self) -> None:
+        """PLAN-GAME-2, LIB-30."""
+        path = self.rom()
+        page = self.open_game()
+        self.assertIn("SNES", page.cover.text())
+        requests = [call.args[0] for call in self.art.load.call_args_list
+                    if call.args[0].kind == "rom"]
+        self.assertTrue(requests)
+        request = requests[-1]
+        copy = self.app.roms.by_path(self.alice, path)
+        self.assertEqual(request.game, self.app.catalog.game(GAME))
+        self.assertEqual(request.rom, copy)
+        self.assertEqual(request.console_name, "Super Nintendo")
+        self.assertEqual(request.title, "Super Metroid")
+
+    def test_progress_failure_hides_endpoint_name(self) -> None:
+        """SYNC-06, PLAN-GAME-5."""
+        self.cache()
+        for error, expected in (
+            (RequestError("API_GetGameInfoAndUserProgress.php failed to connect."),
+             "RetroAchievements failed to connect."),
+            (RateLimitError("API_GetGameInfoAndUserProgress.php was rate limited."),
+             "RetroAchievements was rate limited."),
+        ):
+            with self.subTest(error=error):
+                self.api.error = error
+                page = self.open_game()
+                page.refresh_button.click()
+                self.wait(lambda: expected in page.status.text())
+                self.assertNotIn("API_", page.status.text())
+                self.assertNotIn(".php", page.status.text())
 
     def test_emulator_configuration_and_visible_badge_budget(self) -> None:
         """PLAN-GAME-3, PLAN-GAME-6."""
