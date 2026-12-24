@@ -1,27 +1,112 @@
-# TrophyTracker
+<p align="center">
+  <img src="assets/branding/trophytracker-128.png" alt="" width="96">
+</p>
 
-TrophyTracker is a clean-room RetroAchievements desktop companion for Linux
-and Windows. The shared foundation is implemented. Application services and
-the Qt interface are assigned in the [architecture](docs/ARCHITECTURE.md).
+<h1 align="center">TrophyTracker</h1>
 
-Source runs store data in the project's `.local-data/` directory. Packaged
-runs store data in `$XDG_DATA_HOME/TrophyTracker` on Linux (defaulting to
-`~/.local/share/TrophyTracker`) and `%LOCALAPPDATA%/TrophyTracker` on Windows.
-The database lives at `database/trophytracker.db`, the rotating app log at
-`logs/trophytracker.log`, and the credential vault service is `TrophyTracker`.
-Use **Import legacy data** in Settings to copy data from an earlier installation.
+TrophyTracker is a desktop companion for
+[RetroAchievements](https://retroachievements.org). It brings your ROM library,
+achievement progress and game lists together in one place, and starts games in
+the emulators you already use.
 
-Run the offline unit suite using the project's Python 3.12+ environment.
+> **Status: in development.** There is no download yet. Linux is the platform
+> used for development. The code also targets Windows, but it has not been
+> validated there. You can [run it from source](#run-from-source).
+
+![Library with cover art, achievement progress and Play buttons](docs/images/library.png)
+
+![Achievements of one game: unlocked ones first and in color, locked ones in grey](docs/images/achievements.png)
+
+*The games and progress in these screenshots are invented.*
+
+## Features
+
+- **Library:** scan your ROM folders, match files to RetroAchievements games by
+  hash, and see cover art and progress for each game.
+- **Achievements:** see what you unlocked and what is missing in a game, with
+  hardcore and softcore kept separate.
+- **Home:** points, beaten and mastered games, recent games, awards, and recent
+  activity from the people you follow.
+- **Catalog and lists:** search the RetroAchievements catalog, filter it by
+  console, type or completion time, and organize games in your own lists.
+- **Emulators:** find installed emulators, including Flatpaks, and start games
+  from the app. For RetroArch, it suggests the installed cores that fit each
+  console. On Linux, it also finds EmuDeck launchers, which keep EmuDeck's
+  cloud saves working.
+- **Offline use:** information that was already loaded stays available without
+  a connection.
+- **Your data:** several accounts, backup and restore, and an importer for data
+  from earlier TrophyTracker versions.
+
+TrophyTracker does not download ROMs or emulators, and it never moves or deletes
+your ROM files. It does not detect unlocks by itself: achievements are earned in
+an emulator that supports RetroAchievements, and the app shows the result.
+
+## Run from source
+
+You need Git, Python 3.12 or later, and a
+[RetroAchievements](https://retroachievements.org) account.
+
+**Linux**
+
+```sh
+git clone https://github.com/Frerol/TrophyTracker.git
+cd TrophyTracker
+python3 -m venv .venv
+.venv/bin/pip install .
+PYTHONPATH=src .venv/bin/python -m trophytracker
+```
+
+**Windows (PowerShell, not validated yet)**
+
+```powershell
+git clone https://github.com/Frerol/TrophyTracker.git
+cd TrophyTracker
+py -m venv .venv
+.venv\Scripts\pip install .
+$env:PYTHONPATH = "src"
+.venv\Scripts\python -m trophytracker
+```
+
+## First steps
+
+1. In **Settings**, enter your RetroAchievements username and web API key. The
+   key is in the settings page of your RetroAchievements account.
+2. On **Home**, select **Sync now** to load your profile.
+3. In **Library**, open **Folders**, add the folders that hold your ROMs, and
+   run **Scan**.
+4. In **Settings → Emulators**, choose a console and use **Find** to select an
+   emulator. RetroArch also needs a core.
+5. Select **Play** on a game, or select its card to see the achievements.
+
+GameCube and Wii images in RVZ, WIA or GCZ format need `dolphin-tool`, which
+comes with Dolphin, to be matched.
+
+## Data and privacy
+
+- Your API key is stored in the operating system's credential vault, not in the
+  database.
+- Library, progress and settings stay on your computer. The app contacts
+  RetroAchievements for your data and artwork, and the libretro thumbnails on
+  GitHub and GameTDB for other covers.
+- When run from source, data is stored in `.local-data/` inside the project.
+  Packaged versions will use `~/.local/share/TrophyTracker` on Linux and
+  `%LOCALAPPDATA%\TrophyTracker` on Windows.
+
+## Development
+
+Run the tests:
 
 ```sh
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .
 ```
 
-Run an individual module in a separate process as needed.
-
-```sh
-PYTHONPATH=src .venv/bin/python -m unittest tests.test_repositories
-```
+- [Architecture](docs/ARCHITECTURE.md) and [design decisions](docs/DECISIONS.md)
+- [Specification](docs/spec/README.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Provenance](docs/PROVENANCE.md): this version was rewritten from a written
+  specification, without reusing the code of the earlier project. AI tools were
+  used extensively to write it.
 
 ## License
 
