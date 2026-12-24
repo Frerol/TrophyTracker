@@ -22,3 +22,17 @@ Run an individual module in a separate process as needed.
 ```sh
 PYTHONPATH=src .venv/bin/python -m unittest tests.test_repositories
 ```
+
+## License
+
+Copyright (C) 2026 Frerol
+
+TrophyTracker is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It comes without any warranty. See [LICENSE](LICENSE).
+
+Bundled components keep their own licenses: Inter and Space Grotesk (SIL Open
+Font License, in `assets/fonts/`) and RAHasher (GPL-3.0, in `tools/rahasher/`).
+
+This project is not affiliated with or endorsed by RetroAchievements.

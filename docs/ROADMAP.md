@@ -9,6 +9,8 @@ order and status.
 - [x] Legacy import, checked against a copy of a real database (2026-12-23)
 - [x] Game and achievement detail screens
 - [ ] Use with a real account: sync, scan and launching a game
+- [x] License: GPL-3.0-or-later
+- [ ] Include `LICENSE` in the AppImage and Windows packages
 - [ ] Linux AppImage
 - [ ] Windows build and native validation
 - [ ] First release
