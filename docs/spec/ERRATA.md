@@ -74,3 +74,32 @@ Added on 2026-12-23 after the project owner had to locate a core by hand.
 - Browse for a core opens in that cores folder when it exists.
 - If no core matches, say so and point to RetroArch's own core downloader.
   TrophyTracker does not download cores.
+
+## LIB-41, LIB-44 and GUI-SET-5: EmuDeck launchers
+
+EmuDeck installs one launcher script per emulator. Each forwards its arguments
+to the emulator and synchronizes saves with the cloud when the user has set
+that up. Starting the emulator directly skips the synchronization. Observed on
+Linux on 2026-12-23.
+
+- On Linux, find the launchers folder from `emulationPath` in EmuDeck's
+  `settings.sh` (`~/.config/EmuDeck/settings.sh` or `~/emudeck/settings.sh`),
+  then `<emulationPath>/tools/launchers`; otherwise try `~/Emulation`. Values
+  may be quoted and start with `$HOME` or `~`. Parse the file as text; never
+  source or execute it or any script during discovery, and never log its
+  contents, which can include credentials.
+- In that folder only, an executable `.sh` file whose stem matches a known
+  emulator is a candidate. Known names include `retroarch.sh`,
+  `dolphin-emu.sh`, `duckstation.sh` and `pcsx2-qt.sh`.
+- Find lists the launcher beside the direct installation, labelled as the
+  EmuDeck launcher, and explains that it keeps EmuDeck's cloud saves working
+  when they are enabled and can take longer to start. When EmuDeck's settings
+  contain `cloud_sync_status=true`, the launcher is listed first and marked as
+  recommended. Read no other setting. Existing configurations are never
+  changed automatically.
+- A launcher is configured as a native executable without a Flatpak identity.
+  RetroArch's launcher needs a core, passed as `-L`, core and ROM, and gets the
+  same installed-core suggestions, using the Flatpak folders. Switching between
+  RetroArch and its launcher keeps the chosen core.
+- The launcher's process lives as long as the game, so the running session is
+  tracked as for any native emulator.
