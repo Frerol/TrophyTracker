@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="assets/branding/trophytracker-128.png" alt="" width="96">
-</p>
-
-<h1 align="center">TrophyTracker</h1>
+<h1 align="center">
+  <img src="assets/branding/trophytracker-logo.png" alt="Trophy Tracker" width="480">
+</h1>
 
 TrophyTracker is a desktop companion for
 [RetroAchievements](https://retroachievements.org). It brings your ROM library,

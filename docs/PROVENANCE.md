@@ -21,6 +21,8 @@ record documents the process; it is not a legal opinion.
 
 - `assets/branding/`: icons, wordmark and illustration created for TrophyTracker
   by its maintainer; none existed in RetroCheevos.
+  On 2026-12-24 the icons were redrawn with cut-out openings and the
+  `trophytracker-logo*` files were added, with original pixel lettering.
 - `assets/fonts/`: Inter and Space Grotesk, SIL Open Font License (texts included).
 - `tools/rahasher/`: RetroAchievements' RAHasher, GPL-3.0, with its license and
   source notices. It runs as a separate program.
