@@ -40,3 +40,13 @@ colour; locked rows show the same badge in greyscale. Switching mode updates
 both order and badges. An unknown state is grouped with the locked rows and is
 also grey, while its text keeps saying that the state is unavailable. The state
 text stays, so colour is never the only signal.
+
+## PLAN-GAME-2 and PLAN-ACH-4: a hardcore unlock also counts in softcore
+
+On RetroAchievements, unlocking an achievement in hardcore also unlocks it in
+softcore. In Softcore mode such an achievement is unlocked: it counts, comes
+first and has a coloured badge. This does not add the two modes together. A
+softcore date is shown only when the general date is earlier than the hardcore
+date; otherwise the softcore text says it was unlocked with hardcore, without
+a separate date. Observed with a real account on 2026-12-23: every hardcore
+unlock was stored with an unavailable softcore state.
