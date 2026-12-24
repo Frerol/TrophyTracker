@@ -1,5 +1,5 @@
 """Immutable records and guarded launch failures."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -13,6 +13,8 @@ class EmulatorCandidate:
     needs_core: bool
     flatpak_id: str | None = None
     installation: str | None = None
+    emudeck_launcher: bool = field(default=False, compare=False)
+    recommended: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

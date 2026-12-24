@@ -350,7 +350,7 @@ class EmulatorSettings(Panel):
         if flatpak_id == "org.libretro.RetroArch":
             return True
         name = Path(executable).name.casefold()
-        for suffix in (".exe", ".appimage"):
+        for suffix in (".exe", ".appimage", ".sh"):
             if name.endswith(suffix):
                 name = name[:-len(suffix)]
                 break

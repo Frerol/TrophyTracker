@@ -18,6 +18,11 @@ from .ports import ShellPort
 if TYPE_CHECKING:
     from ..launch import DiscoveryResult, EmulatorCandidate, Launch
 
+_EMUDECK_EXPLANATION = (
+    "EmuDeck launchers keep EmuDeck's cloud saves working when they are enabled "
+    "and can take longer to start."
+)
+
 
 class DiscoveryDialog(QDialog):
     def __init__(self, parent: QWidget, shell: ShellPort, launch: Launch,
@@ -38,6 +43,10 @@ class DiscoveryDialog(QDialog):
                             "or select a folder containing a portable emulator.")
         description.setWordWrap(True)
         layout.addWidget(description)
+        self.launcher_note = label(_EMUDECK_EXPLANATION)
+        self.launcher_note.setWordWrap(True)
+        self.launcher_note.hide()
+        layout.addWidget(self.launcher_note)
         tools = QHBoxLayout()
         self.installed = Button("Search installed apps and common locations")
         self.folder = Button("Search folder")
@@ -96,8 +105,16 @@ class DiscoveryDialog(QDialog):
         location = (f"{candidate.flatpak_id} ({candidate.installation or 'automatic'})"
                     if candidate.flatpak_id else str(candidate.executable))
         suffix = " · libretro core required" if candidate.needs_core else ""
-        item = QListWidgetItem(f"{candidate.name}{suffix}\n{location}")
+        title = candidate.name
+        if candidate.emudeck_launcher:
+            title += " · EmuDeck launcher"
+            if candidate.recommended:
+                title += " · recommended"
+            self.launcher_note.show()
+        item = QListWidgetItem(f"{title}{suffix}\n{location}")
         item.setData(Qt.ItemDataRole.UserRole, candidate)
+        if candidate.emudeck_launcher:
+            item.setToolTip(_EMUDECK_EXPLANATION)
         self.results.addItem(item)
         if self.results.count() == 1:
             self.results.setCurrentItem(item)

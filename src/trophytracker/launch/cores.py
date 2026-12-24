@@ -179,6 +179,14 @@ def _parse_info(text: str) -> tuple[str, tuple[str, ...]] | None:
     return corename, databases
 
 
+def _is_emudeck_retroarch_launcher(executable: Path) -> bool:
+    name = Path(executable).name.casefold()
+    if not name.endswith(".sh"):
+        return False
+    matched = _match_executable(name[:-3], linux=True)
+    return matched is not None and matched.key == "retroarch"
+
+
 def is_retroarch_executable(
     executable: Path,
     flatpak_id: str | None = None,
@@ -189,6 +197,11 @@ def is_retroarch_executable(
     if flatpak_id is not None:
         return flatpak_id == _FLATPAK_APP
     platform_name = sys.platform if platform is None else platform
+    if (
+        not platform_name.startswith("win")
+        and _is_emudeck_retroarch_launcher(executable)
+    ):
+        return True
     matched = _match_executable(
         Path(executable).name, linux=not platform_name.startswith("win")
     )
@@ -197,6 +210,19 @@ def is_retroarch_executable(
 
 def _is_flatpak(flatpak_id: str | None) -> bool:
     return flatpak_id == _FLATPAK_APP
+
+
+def _uses_flatpak_config(
+    executable: Path,
+    flatpak_id: str | None,
+    platform: str,
+) -> bool:
+    if _is_flatpak(flatpak_id):
+        return True
+    return (
+        not platform.startswith("win")
+        and _is_emudeck_retroarch_launcher(executable)
+    )
 
 
 def _expand_home(value: str, home: Path) -> Path:
@@ -235,7 +261,7 @@ def _read_bounded(path: Path, *, reject_oversized: bool) -> str | None:
 
 def _config_location(executable: Path, home: Path, platform: str,
                      environment: Mapping[str, str], flatpak_id: str | None) -> list[Path]:
-    if _is_flatpak(flatpak_id):
+    if _uses_flatpak_config(executable, flatpak_id, platform):
         return [home / _FLATPAK_CONFIG / "retroarch.cfg"]
     if platform.startswith("win"):
         appdata = environment.get("APPDATA")
@@ -262,7 +288,7 @@ def _default_directory_pairs(
     environment: Mapping[str, str],
     flatpak_id: str | None,
 ) -> list[tuple[Path, Path]]:
-    if _is_flatpak(flatpak_id):
+    if _uses_flatpak_config(executable, flatpak_id, platform):
         base = home / _FLATPAK_CONFIG
         return [(base / "cores", base / "info")]
     if platform.startswith("win"):
@@ -275,7 +301,6 @@ def _default_directory_pairs(
         return pairs
     native = home / ".config" / "retroarch"
     flatpak = home / _FLATPAK_CONFIG
-    # The Flatpak pair also covers EmuDeck installations on Linux.
     return [
         (native / "cores", native / "info"),
         (flatpak / "cores", flatpak / "info"),

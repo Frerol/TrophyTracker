@@ -1,5 +1,6 @@
 """Local emulator discovery with bounded, cancellable filesystem searches."""
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -47,6 +48,187 @@ _SKIP_DIRECTORIES = frozenset({
     "node_modules", "__pycache__", ".git", ".venv", "venv", "cache",
     "caches", "trash", "$recycle.bin", "system volume information",
 })
+_EMUDECK_SETTINGS_PATHS = (
+    (".config", "EmuDeck", "settings.sh"),
+    ("emudeck", "settings.sh"),
+)
+_EMUDECK_SETTINGS_LIMIT = 256 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class EmuDeckConfiguration:
+    emulation_path: Path | None = None
+    cloud_sync: bool = False
+
+
+def _unquote_setting(raw: str) -> str | None:
+    text = raw.strip()
+    if not text:
+        return ""
+    if text[0] in ("'", '"'):
+        quote = text[0]
+        characters: list[str] = []
+        index = 1
+        while index < len(text):
+            character = text[index]
+            if quote == '"' and character == "\\" and index + 1 < len(text):
+                following = text[index + 1]
+                if following in ('"', "\\", "$", "`"):
+                    characters.append(following)
+                    index += 2
+                    continue
+            if character == quote:
+                remainder = text[index + 1:].strip()
+                if remainder and not remainder.startswith("#"):
+                    return None
+                return "".join(characters)
+            characters.append(character)
+            index += 1
+        return None
+    characters = []
+    for index, character in enumerate(text):
+        if character == "#" and (index == 0 or text[index - 1].isspace()):
+            break
+        characters.append(character)
+    return "".join(characters).strip()
+
+
+def _expand_setting_path(value: str, home: Path) -> Path | None:
+    if not value:
+        return None
+    if value == "~":
+        return home
+    if value.startswith("~/") or value.startswith("~\\"):
+        return home / value[2:]
+    for prefix in ("$HOME", "${HOME}"):
+        if value.startswith(prefix):
+            remainder = value[len(prefix):]
+            if not remainder:
+                return home
+            if remainder.startswith("/"):
+                return home / remainder[1:]
+            return None
+    path = Path(value)
+    if not path.is_absolute():
+        return None
+    return path
+
+
+def _parse_emudeck_settings_text(
+    text: str, home: Path,
+) -> tuple[Path | None, bool | None]:
+    emulation_path: Path | None = None
+    cloud_sync: bool | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export") and (
+            len(line) == 6 or line[6].isspace()
+        ):
+            line = line[6:].lstrip()
+        key, separator, rest = line.partition("=")
+        if not separator:
+            continue
+        key = key.strip()
+        if key not in ("emulationPath", "cloud_sync_status"):
+            continue
+        value = _unquote_setting(rest)
+        if value is None:
+            continue
+        if key == "emulationPath":
+            parsed = _expand_setting_path(value, home)
+            if parsed is not None:
+                emulation_path = parsed
+        elif cloud_sync is None:
+            cloud_sync = value.strip().casefold() == "true"
+    return emulation_path, cloud_sync
+
+
+def _read_emudeck_settings_text(path: Path) -> str | None:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(_EMUDECK_SETTINGS_LIMIT)
+    except OSError:
+        return None
+    return data.decode("utf-8-sig", errors="replace")
+
+
+def _read_emudeck_configuration(home: Path) -> EmuDeckConfiguration:
+    emulation_path: Path | None = None
+    cloud_sync: bool | None = None
+    for parts in _EMUDECK_SETTINGS_PATHS:
+        text = _read_emudeck_settings_text(home.joinpath(*parts))
+        if text is None:
+            continue
+        found_path, found_cloud = _parse_emudeck_settings_text(text, home)
+        if emulation_path is None and found_path is not None:
+            emulation_path = found_path
+        if cloud_sync is None and found_cloud is not None:
+            cloud_sync = found_cloud
+    return EmuDeckConfiguration(emulation_path, bool(cloud_sync))
+
+
+def _emudeck_launchers_folder(
+    home: Path, configuration: EmuDeckConfiguration | None = None,
+) -> Path:
+    settings = (
+        _read_emudeck_configuration(home)
+        if configuration is None else configuration
+    )
+    base = (
+        settings.emulation_path
+        if settings.emulation_path is not None
+        else home / "Emulation"
+    )
+    return base / "tools" / "launchers"
+
+
+def _path_key(path: Path) -> str:
+    try:
+        return os.path.normcase(os.path.realpath(os.fspath(path)))
+    except OSError:
+        return os.path.normcase(os.fspath(path))
+
+
+def _launcher_candidates(
+    folder: Path | None,
+    console_id: int,
+    token: Cancellation,
+    recommended: bool,
+) -> list[EmulatorCandidate]:
+    if folder is None:
+        return []
+    try:
+        with os.scandir(folder) as iterator:
+            entries = sorted(iterator, key=lambda item: (item.name.casefold(), item.name))
+    except OSError:
+        return []
+    results: list[EmulatorCandidate] = []
+    for entry in entries:
+        token.check()
+        name = entry.name
+        if not name.casefold().endswith(".sh"):
+            continue
+        try:
+            if not entry.is_file(follow_symlinks=True):
+                continue
+        except OSError:
+            continue
+        emulator = _match_executable(name[:-3], linux=True)
+        if emulator is None or console_id not in emulator.consoles:
+            continue
+        path = Path(entry.path)
+        try:
+            if not os.access(path, os.X_OK):
+                continue
+        except OSError:
+            continue
+        results.append(EmulatorCandidate(
+            emulator.name, path, emulator.needs_core,
+            emudeck_launcher=True, recommended=recommended,
+        ))
+    return results
 
 
 def _env_value(environment: Mapping[str, str], name: str, *, insensitive: bool) -> str | None:
@@ -263,12 +445,13 @@ def _scan_tree(
     roots: list[Path],
     console_id: int,
     token: Cancellation,
-    publish: Callable[[EmulatorCandidate], None] | None,
-    candidates: list[EmulatorCandidate],
+    emit: Callable[[EmulatorCandidate], None],
     warnings: list[str],
     *,
     platform: str,
     report_missing: bool,
+    launcher_directories: frozenset[str] = frozenset(),
+    launcher_recommended: bool = False,
 ) -> bool:
     linux = not platform.startswith("win")
     seen_executables: set[object] = set()
@@ -276,11 +459,6 @@ def _scan_tree(
     directories = 0
     limited = False
     out_of_budget = False
-
-    def emit(candidate: EmulatorCandidate) -> None:
-        candidates.append(candidate)
-        if publish is not None:
-            publish(candidate)
 
     def budget_exhausted() -> bool:
         nonlocal limited, out_of_budget
@@ -299,6 +477,7 @@ def _scan_tree(
             out_of_budget = True
             return
         directories += 1
+        in_launchers = _path_key(directory) in launcher_directories
         try:
             with os.scandir(directory) as iterator:
                 entries = sorted(iterator, key=lambda item: (item.name.casefold(), item.name))
@@ -334,7 +513,11 @@ def _scan_tree(
                     continue
             except OSError:
                 continue
-            emulator = _match_executable(name, linux=linux)
+            launcher = in_launchers and name.casefold().endswith(".sh")
+            if launcher:
+                emulator = _match_executable(name[:-3], linux=True)
+            else:
+                emulator = _match_executable(name, linux=linux)
             if emulator is None or console_id not in emulator.consoles:
                 continue
             path = Path(entry.path)
@@ -351,7 +534,13 @@ def _scan_tree(
             if key in seen_executables:
                 continue
             seen_executables.add(key)
-            emit(EmulatorCandidate(emulator.name, path, emulator.needs_core))
+            if launcher:
+                emit(EmulatorCandidate(
+                    emulator.name, path, emulator.needs_core,
+                    emudeck_launcher=True, recommended=launcher_recommended,
+                ))
+            else:
+                emit(EmulatorCandidate(emulator.name, path, emulator.needs_core))
 
     for root in roots:
         token.check()
@@ -387,13 +576,49 @@ def discover(
     linux = not platform.startswith("win")
     warnings: list[str] = []
     candidates: list[EmulatorCandidate] = []
+    configuration = (
+        _read_emudeck_configuration(home) if linux else EmuDeckConfiguration()
+    )
+    launchers_folder = (
+        _emudeck_launchers_folder(home, configuration) if linux else None
+    )
+
+    def emit(candidate: EmulatorCandidate) -> None:
+        candidates.append(candidate)
+        if publish is not None:
+            publish(candidate)
 
     if root is not None:
+        launcher_directories = (
+            frozenset({_path_key(launchers_folder)})
+            if launchers_folder is not None else frozenset()
+        )
         limited = _scan_tree(
-            [Path(root)], console_id, token, publish, candidates, warnings,
+            [Path(root)], console_id, token, emit, warnings,
             platform=platform, report_missing=True,
+            launcher_directories=launcher_directories,
+            launcher_recommended=configuration.cloud_sync,
         )
     else:
+        launcher_candidates = _launcher_candidates(
+            launchers_folder, console_id, token, configuration.cloud_sync,
+        )
+        if linux and configuration.cloud_sync:
+            for candidate in launcher_candidates:
+                emit(candidate)
+            launcher_candidates = []
+        pending_launchers = list(launcher_candidates)
+
+        def emit_direct(candidate: EmulatorCandidate) -> None:
+            emit(candidate)
+            if not pending_launchers:
+                return
+            for index, launcher in enumerate(pending_launchers):
+                if launcher.name == candidate.name:
+                    emit(launcher)
+                    pending_launchers.pop(index)
+                    break
+
         if linux:
             path_value = _env_value(environment, "PATH", insensitive=False) or ""
             flatpak = shutil.which("flatpak", path=path_value)
@@ -403,18 +628,17 @@ def discover(
                     emulator = _flatpak_emulator(app_id, linux=True)
                     if emulator is None or console_id not in emulator.consoles:
                         continue
-                    candidate = EmulatorCandidate(
+                    emit_direct(EmulatorCandidate(
                         emulator.name, Path(flatpak), emulator.needs_core,
                         app_id, installation,
-                    )
-                    candidates.append(candidate)
-                    if publish is not None:
-                        publish(candidate)
+                    ))
         roots = _common_roots(environment, home, platform)
         limited = _scan_tree(
-            roots, console_id, token, publish, candidates, warnings,
+            roots, console_id, token, emit_direct, warnings,
             platform=platform, report_missing=False,
         )
+        for launcher in pending_launchers:
+            emit(launcher)
 
     if limited:
         _warn(warnings, "The emulator search reached its limit before checking every location.")
