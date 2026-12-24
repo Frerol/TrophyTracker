@@ -111,10 +111,20 @@ class Explorer(Page):
         layout.addWidget(self.status)
 
         self.count = label("0 of 0 games")
-        layout.addWidget(self.count)
+        results = QWidget()
+        result_layout = FlowLayout(results)
+        result_layout.addWidget(self.count)
+        details = Button("View achievements", compact=True)
+        details.setEnabled(False)
+        result_layout.addWidget(details)
+        layout.addWidget(results)
         self.table = GameTable(True, services, shell)
         self.table.setMinimumHeight(180)
         self.table.action_requested.connect(self._open_actions)
+        details.clicked.connect(self.table.open_selected)
+        self.table.selectionModel().selectionChanged.connect(
+            lambda: details.setEnabled(self.table.selectionModel().hasSelection()))
+        self.table.rows.modelReset.connect(lambda: details.setEnabled(False))
         layout.addWidget(self.table, 1)
         self._enable_sync()
 

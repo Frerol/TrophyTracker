@@ -465,6 +465,8 @@ class CoverGrid(QAbstractScrollArea):
                     self.play_requested.emit(index)
                 event.accept()
                 return
+            if self._entries[index].game is not None:
+                self.activated.emit(index)
             event.accept()
             return
         super().mousePressEvent(event)
@@ -473,7 +475,8 @@ class CoverGrid(QAbstractScrollArea):
         if event.button() == Qt.MouseButton.LeftButton:
             position = event.position().toPoint()
             index = self.index_at(position)
-            if index is not None and self.hit_kind(position, index) != "play":
+            if (index is not None and self._entries[index].game is None
+                    and self.hit_kind(position, index) != "play"):
                 self.select(index)
                 self.activated.emit(index)
                 event.accept()
@@ -549,7 +552,10 @@ class CoverGrid(QAbstractScrollArea):
             target = len(self._entries) - 1
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.select(current)
-            self.activated.emit(current)
+            if key == Qt.Key.Key_Space:
+                self.play_requested.emit(current)
+            else:
+                self.activated.emit(current)
             event.accept()
             return
         elif key == Qt.Key.Key_Menu or (key == Qt.Key.Key_F10 and

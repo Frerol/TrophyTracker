@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from weakref import ref
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QResizeEvent
+from PySide6.QtGui import QDesktopServices, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QProgressBar,
     QVBoxLayout, QWidget,
@@ -21,7 +21,7 @@ from ..jobs import JobSnapshot
 from ..launch import MissingEmulatorError, MissingRomError
 from ..ui_shell.components import Button, ModeProgress, Panel, label, search_field, status_pill
 from ..ui_shell.console_labels import console_abbreviation
-from ..ui_shell.ports import Display, Page, Services, ShellPort
+from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import CARD_GAP, PAGE_MARGINS
 from .awards import AwardsPage
 from .live import ActivityPanel, NowPlayingPanel
@@ -29,6 +29,20 @@ from .widgets import ElidedLabel, as_utc, counted, image_slot, pixmap, scroll_ar
 
 if TYPE_CHECKING:
     from ..ui_catalog import Explorer
+
+
+class _ContinueGameRow(Panel):
+    def __init__(self, shell: ShellPort, route: GameRoute) -> None:
+        super().__init__()
+        self._shell = shell
+        self._route = route
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self._shell.open_game(self._route)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +292,7 @@ class HomePage(Page):
 
     def _show_explorer(self, expanded: bool) -> None:
         self._expanded = expanded
+        self.setProperty("catalogExpanded", expanded)
         self._dashboard.setVisible(not expanded)
         self._explorer.setVisible(expanded)
         self._explorer.set_visible(expanded and self._visible)
@@ -476,7 +491,8 @@ class HomePage(Page):
     def _continue_row(self, entry: LibraryEntry, data: _HomeData) -> QWidget:
         console = data.consoles.get(entry.console_id, f"Console {entry.console_id}")
         copy = max(entry.copies, key=_copy_time)
-        row = Panel()
+        route = GameRoute(entry.game.id) if entry.game else None
+        row = _ContinueGameRow(self._shell, route) if route else Panel()
         layout = QHBoxLayout(row)
         abbreviation = console_abbreviation(entry.console_id, console)
         cover = image_slot(56, abbreviation)
@@ -516,7 +532,11 @@ class HomePage(Page):
         play.setEnabled(configured)
         play.clicked.connect(lambda: self._play(entry, play))
         layout.addWidget(play)
-        if entry.game is None:
+        if route:
+            view = Button("Achievements", compact=True)
+            view.clicked.connect(lambda: self._shell.open_game(route))
+            layout.addWidget(view)
+        else:
             more = Button("…", compact=True)
             more.setAccessibleName(f"More actions for {entry.title}")
             menu = QMenu(more)

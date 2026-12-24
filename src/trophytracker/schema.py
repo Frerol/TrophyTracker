@@ -1,6 +1,6 @@
 """Native schema and ordered migrations. Historical sources use legacy import."""
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 MIGRATIONS = {
     26: (
@@ -101,5 +101,18 @@ MIGRATIONS = {
             kind TEXT NOT NULL CHECK(kind IN ('hashes','median_time')),
             outcome TEXT NOT NULL CHECK(outcome IN ('value','empty','failed')),
             checked_at TEXT NOT NULL, PRIMARY KEY(game_id,kind))""",
+    ),
+    29: (
+        """CREATE TABLE game_detail (
+            account_id INTEGER NOT NULL REFERENCES account ON DELETE CASCADE,
+            game_id INTEGER NOT NULL REFERENCES game ON DELETE CASCADE,
+            checked_at TEXT NOT NULL, cover TEXT, forum_topic INTEGER,
+            PRIMARY KEY(account_id, game_id))""",
+        """CREATE TABLE game_detail_achievement (
+            account_id INTEGER NOT NULL, game_id INTEGER NOT NULL,
+            achievement_id INTEGER NOT NULL, title TEXT, description TEXT, points INTEGER, badge TEXT,
+            hardcore INTEGER, softcore INTEGER, hardcore_at TEXT, softcore_at TEXT, display_order INTEGER,
+            PRIMARY KEY(account_id, game_id, achievement_id),
+            FOREIGN KEY(account_id, game_id) REFERENCES game_detail ON DELETE CASCADE)""",
     ),
 }

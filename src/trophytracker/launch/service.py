@@ -111,13 +111,18 @@ class Launch:
         return self._launch(account_id, copy)
 
     def play_game(self, account_id: int, game_id: int) -> LaunchResult:
-        copies = self._foundation.roms.copies(account_id, game_id=game_id)
-        if not copies:
+        copy, _ = self.game_copy(account_id, game_id)
+        if copy is None:
             raise LaunchError(
                 "No indexed copy of this game is available for the selected account."
             )
+        return self._launch(account_id, copy)
+
+    def game_copy(self, account_id: int, game_id: int) -> tuple[RomCopy | None, bool]:
+        """Return the preferred copy and whether its file is currently available."""
+        copies = self._foundation.roms.copies(account_id, game_id=game_id)
         existing = [copy for copy in copies if _exists(copy.path)]
-        return self._launch(account_id, min(existing or copies, key=_copy_rank))
+        return min(existing or copies, key=_copy_rank, default=None), bool(existing)
 
     def session(self, account_id: int) -> LocalSession | None:
         with self._lock:

@@ -100,6 +100,35 @@ class Unlock:
 
 
 @dataclass(frozen=True, slots=True)
+class ModeUnlock:
+    unlocked: bool | None = None
+    date: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DetailAchievement:
+    id: int
+    title: str | None
+    description: str | None
+    points: int | None
+    badge: str | None
+    hardcore: ModeUnlock = ModeUnlock()
+    softcore: ModeUnlock = ModeUnlock()
+    order: int | None = None
+
+    def mode(self, hardcore: bool) -> ModeUnlock:
+        return self.hardcore if hardcore else self.softcore
+
+
+@dataclass(frozen=True, slots=True)
+class GameDetail:
+    achievements: tuple[DetailAchievement, ...]
+    checked_at: datetime | None = None
+    cover: str | None = None
+    forum_topic: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Completion:
     game_id: int
     percentage: float

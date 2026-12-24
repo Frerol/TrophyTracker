@@ -23,6 +23,7 @@ Each work package exclusively owns its listed files and test directory.
 | GUI home + awards | `ui_home/` | `tests/ui_home/` | Catalog, progress, ROMs, sync, artwork, launch, shell protocol |
 | GUI explorer + lists | `ui_catalog/` | `tests/ui_catalog/` | Catalog, lists, sync, artwork, shell protocol |
 | GUI library | `ui_library/` | `tests/ui_library/` | Library, sync, artwork, launch, ROMs, shell protocol |
+| GUI details | `ui_detail/` | `tests/ui_detail/` | Progress, sync, artwork, launch, lists and shell protocol |
 | Packaging | `packaging/`, `assets/branding/`, `assets/fonts/` at repository root | `tests/packaging/` | Foundation version, shell entry point |
 
 Land the foundation first. All five service packages and the shell protocol can
@@ -32,8 +33,8 @@ construction and wiring, including service callbacks and page factory imports.
 Merge service packages before enabling their corresponding UI paths. Integrate
 the three page packages before running the frozen startup smoke check. Packaging
 can stage assets, input validation and the smoke harness while implementation
-continues. Planned GUI milestones in specification section 15 come after the
-baseline pages and cross-platform smoke checks.
+continues. Contextual game and achievement details implement sections 15.1 and
+15.2 after the baseline pages.
 
 Only the foundation owns native SQL, migrations and repository updates. Other
 packages call its repositories. The transfer source reader alone may use SQL
@@ -96,7 +97,8 @@ fake adapters and deterministic clocks.
 - Activity, Now Playing, artwork, emulator discovery and read queries go through
   the shell's independent background dispatcher. Give each a cancellation token.
   Activity and Now Playing each have one in-flight refresh and share the Web API
-  pacing object with coordinated jobs. The shell uses account ID plus display
+  pacing object with coordinated jobs. On-demand game detail reads and refreshes
+  also use the dispatcher and share Web API pacing. The shell uses account ID plus display
   generation to drop stale UI results even after switching away and back.
   Search/image requests also carry a view-specific generation. Service
   callbacks reporting partial results only enqueue immutable records.
@@ -204,6 +206,8 @@ class Sync:
                force: bool = False) -> SyncSummary: ...
     def medians(self, ctx: JobContext, *, force: bool = False) -> SyncSummary: ...
     def console_hashes(self, ctx: JobContext, *, automatic: bool = False) -> SyncSummary: ...
+    def game_detail(self, account_id: int, game_id: int, token: Cancellation, *,
+                    force: bool = False) -> GameDetail: ...
     def activity(self, account_id: int, token: Cancellation, *,
                  previous: ActivityResult | None = None,
                  publish: Callable[[ActivityCard], None] | None = None) -> ActivityResult: ...
@@ -223,6 +227,9 @@ The `Sync` methods require `ctx.account_id`; raise `ValidationError` when absent
 profile, then events. Each unit commits independently. Call
 `finish_event_discovery` after a complete event roster is known and include
 the roster IDs and event IDs seen during the combined catalog phase.
+`game_detail` serves a fresh account/game snapshot or fetches the game progress
+endpoint. At ten minutes the snapshot expires. A successful fetch replaces the
+set atomically and a failed or cancelled response leaves the prior set available.
 `console_hashes` owns the session attempt set. Activity and Now Playing take
 prior immutable state for the same generation. Poll results keep cached
 records and report the next interval on failure. The Home controller gates
@@ -361,6 +368,7 @@ class Launch:
     def configurable_consoles(self) -> tuple[Console, ...]: ...
     def play_copy(self, account_id: int, rom_id: int) -> LaunchResult: ...
     def play_game(self, account_id: int, game_id: int) -> LaunchResult: ...
+    def game_copy(self, account_id: int, game_id: int) -> tuple[RomCopy | None, bool]: ...
     def session(self, account_id: int) -> LocalSession | None: ...
 
 def child_environment() -> dict[str, str]: ...
@@ -543,6 +551,26 @@ coordinated actions settle, schedule automatic hash retrieval with the original
 account ID only if it remains displayed. Explicit retrieval uses the same
 service with automatic suppression disabled.
 
+### GUI details — `trophytracker.ui_detail`
+
+```python
+class GamePage(Page):
+    def __init__(self, services: Services, shell: ShellPort, game_id: int, origin: str) -> None: ...
+
+class AchievementPage(Page):
+    def __init__(self, services: Services, shell: ShellPort, route: AchievementRoute,
+                 game_title: str = "game", hardcore: bool = True) -> None: ...
+```
+
+`open_game` and `open_achievement` push these pages onto the shell detail stack.
+Home's Explorer, Continue Playing, Library and Lists retain their origin widgets.
+The achievement route inherits the game page's mode. Back or Alt+Left returns to
+the previous widget. Awards opens event links externally. Each detail page
+paints its local snapshot before requesting a refresh. Hiding the page cancels
+its pending requests. Only visible achievement rows request badges, through the
+existing artwork budgets. The shared launch selector supplies the displayed ROM
+path and checks for an existing file. Play calls the normal guarded launch path.
+
 ### Packaging
 
 The repository-relative CLI contracts are `packaging/build_linux.py
@@ -643,6 +671,27 @@ class Unlock:
     hardcore: bool
     softcore_at: datetime | None = None
     hardcore_at: datetime | None = None
+
+class ModeUnlock:
+    unlocked: bool | None = None
+    date: datetime | None = None
+
+class DetailAchievement:
+    id: int
+    title: str | None
+    description: str | None
+    points: int | None
+    badge: str | None
+    hardcore: ModeUnlock = ModeUnlock()
+    softcore: ModeUnlock = ModeUnlock()
+    order: int | None = None
+    def mode(self, hardcore: bool) -> ModeUnlock: ...
+
+class GameDetail:
+    achievements: tuple[DetailAchievement, ...]
+    checked_at: datetime | None = None
+    cover: str | None = None
+    forum_topic: int | None = None
 
 class Completion:
     game_id: int
@@ -920,6 +969,8 @@ class Progress:
     def save_profile(self, account_id: int, stats: ProfileStats, completions: Iterable[Completion], awards: Iterable[Award]) -> None: ...
     def unlocks(self, account_id: int, game_id: int) -> tuple[Unlock, ...]: ...
     def save_unlocks(self, account_id: int, unlocks: Iterable[Unlock]) -> None: ...
+    def game_detail(self, account_id: int, game_id: int) -> GameDetail | None: ...
+    def save_game_detail(self, account_id: int, game_id: int, detail: GameDetail) -> None: ...
     def finish_event_discovery(self, account_id: int, discovered: Iterable[int], now: datetime) -> int: ...
     def save_notice(self, account_id: int, notice: Notification) -> None: ...
     def notices(self, account_id: int, *, kind: str | None=None, unread_only: bool=False) -> tuple[Notification, ...]: ...

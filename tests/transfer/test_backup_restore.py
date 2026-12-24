@@ -102,7 +102,7 @@ class BackupRestoreTests(FoundationTest):
         restore_offline(backup, target)
         self.assertEqual(backup.read_bytes(), backup_bytes)
         with closing(sqlite3.connect(target)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 28)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(db.execute(
                 "SELECT username FROM account").fetchall(), [("Alice",)])
@@ -150,6 +150,8 @@ class BackupRestoreTests(FoundationTest):
         self.add_account("Alice")
         backup = self.transfer.backup(self.paths.root / "v28.db")
         with closing(sqlite3.connect(backup)) as db:
+            db.execute("DROP TABLE game_detail_achievement")
+            db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
             db.execute("DROP TABLE credential_deletion")
             db.execute("PRAGMA user_version=26")
@@ -161,7 +163,7 @@ class BackupRestoreTests(FoundationTest):
         database = Database(old_target)
         database.initialize()
         with database.transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 28)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
             self.assertEqual(db.execute("SELECT username FROM account").fetchone()[0], "Alice")
 
         # A native backup with uncheckpointed WAL contents restores those contents.

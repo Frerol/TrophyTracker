@@ -237,7 +237,7 @@ class CatalogPagesTest(FoundationTest):
         self.app.lists.add(self.alice.id, backlog.id, 1)
         page = self.explorer()
         page.table.setCurrentIndex(page.table.rows.index(0, 0))
-        QTest.keyClick(page.table, Qt.Key.Key_Return)
+        QTest.keyClick(page.table, Qt.Key.Key_Space)
         self.shell.drain()
         menu = page._menu
         self.assertTrue(menu.actions()[0].isChecked())

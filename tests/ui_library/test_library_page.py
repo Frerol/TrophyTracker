@@ -254,13 +254,13 @@ class PlayAndContextTests(LibraryGuiCase):
         self.assertFalse(self.page.grid.play_enabled(0))
         menu = self.page.build_context_menu(0)
         labels = [action.text() for action in menu.actions()]
-        self.assertEqual(labels, ["Play", "Change match", "Configure emulator", "",
+        self.assertEqual(labels, ["Play", "View achievements", "Change match", "Configure emulator", "",
                                   "Remove from Library"])
         self.assertFalse(menu.actions()[0].isEnabled())
-        self.assertTrue(menu.actions()[2].isEnabled())
+        self.assertTrue(menu.actions()[3].isEnabled())
         with patch.object(QMessageBox, "question",
                           return_value=QMessageBox.StandardButton.Yes) as question:
-            self.page._activate_index(0)
+            self.page._play_index(0)
             self.poll(lambda: question.called)
             self.assertIn("Game Boy Advance", question.call_args.args[2])
             self.assertIn("Configure", question.call_args.args[2])
@@ -276,7 +276,7 @@ class PlayAndContextTests(LibraryGuiCase):
         self.load_library()
         with patch.object(QMessageBox, "question",
                           return_value=QMessageBox.StandardButton.No) as question:
-            self.page._activate_index(0)
+            self.page._play_index(0)
             self.poll(lambda: question.called)
             message = question.call_args.args[2]
             self.assertIn("Orbit", message)
@@ -286,7 +286,7 @@ class PlayAndContextTests(LibraryGuiCase):
         self.assertEqual(len(self.foundation.roms.copies(self.alice.id)), 1)
         with patch.object(QMessageBox, "question",
                           return_value=QMessageBox.StandardButton.Yes) as question:
-            self.page._activate_index(0)
+            self.page._play_index(0)
             self.poll(lambda: question.called)
         self.poll(lambda: len(self.foundation.roms.copies(self.alice.id)) == 0)
         self.assertEqual(self.launch.play_game_calls, [])
@@ -299,9 +299,9 @@ class PlayAndContextTests(LibraryGuiCase):
         self.load_library()
         entries = self.page.grid.entries
         self.assertEqual([entry.title for entry in entries], ["Orbit", "Other"])
-        self.page._activate_index(0)
+        self.page._play_index(0)
         self.poll(lambda: self.launch.play_game_calls == [(self.alice.id, 1)])
-        self.page._activate_index(1)
+        self.page._play_index(1)
         self.poll(lambda: self.launch.play_copy_calls == [(self.alice.id, unmatched.id)])
 
         def fail_launch(kind, account_id, identifier):
@@ -309,7 +309,7 @@ class PlayAndContextTests(LibraryGuiCase):
 
         self.launch.play_hook = fail_launch
         with patch.object(QMessageBox, "warning") as warning:
-            self.page._activate_index(0)
+            self.page._play_index(0)
             self.poll(lambda: warning.called)
             self.assertIn("Could not start the test emulator", warning.call_args.args[2])
 
@@ -446,7 +446,7 @@ class PlayAndContextTests(LibraryGuiCase):
         self.assertTrue(self.foundation.roms.copy(self.alice.id, second.id).manual)
 
     def test_library_12_13_14_mouse_activation_and_play_hit_test(self) -> None:
-        """GUI-ACCESS-2, GUI-LIB-10, GUI-LIB-13: mouse Play and double-click activation."""
+        """GUI-ACCESS-2, GUI-LIB-13, PLAN-GAME-1: Play and detail have separate targets."""
         self.add_copy("Orbit.gba", 5, digest="80", game_id=1)
         self.configure_emulator(5)
         self.window.resize(1024, 720)
@@ -459,9 +459,12 @@ class PlayAndContextTests(LibraryGuiCase):
         self.poll(lambda: self.launch.play_game_calls == [(self.alice.id, 1)])
         self.launch.play_game_calls.clear()
         card = self.page.grid.card_rect(0)
-        QTest.mouseDClick(self.page.grid.viewport(), Qt.MouseButton.LeftButton,
-                          pos=QPoint(card.x() + 20, card.y() + 20))
-        self.poll(lambda: self.launch.play_game_calls == [(self.alice.id, 1)])
+        from trophytracker.ui_shell.ports import GameRoute
+        with patch.object(self.window, "open_game") as open_game:
+            QTest.mouseClick(self.page.grid.viewport(), Qt.MouseButton.LeftButton,
+                             pos=QPoint(card.x() + 20, card.y() + 20))
+        open_game.assert_called_once_with(GameRoute(1))
+        self.assertEqual(self.launch.play_game_calls, [])
 
     def test_library_17_choose_cover_uses_image_filter(self) -> None:
         """GUI-LIB-17, GUI-DLG-1: Choose cover uses the required image filter."""

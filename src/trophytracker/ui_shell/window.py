@@ -269,13 +269,22 @@ class MainWindow(QMainWindow):
             widget.refresh()
 
     def open_game(self, route: GameRoute) -> None:
-        self._show_external("game", route.game_id)
+        from ..ui_detail import GamePage
+
+        origin = self._destination.capitalize()
+        active = self._active_page()
+        if self._destination == "home" and active.property("catalogExpanded"):
+            origin = "Catalog"
+        self.open_detail(GamePage(self.services, self, route.game_id, origin))
 
     def open_achievement(self, route: AchievementRoute) -> None:
-        self._show_external("achievement", route.achievement_id)
+        from ..ui_detail import AchievementPage, GamePage
 
-    def _show_external(self, kind: str, identifier: int) -> None:
-        QDesktopServices.openUrl(QUrl(f"https://retroachievements.org/{kind}/{identifier}"))
+        active = self._active_page()
+        if isinstance(active, GamePage) and active.game_id == route.game_id:
+            self.open_detail(AchievementPage(self.services, self, route, active.title.text(), active.hardcore))
+        else:
+            self.open_detail(AchievementPage(self.services, self, route))
 
     def back(self) -> None:
         if not self._details or self._closing is not None:

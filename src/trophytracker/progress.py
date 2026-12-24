@@ -4,7 +4,9 @@ from datetime import datetime
 
 from .catalog import _completion
 from .database import Database, read_time, timestamp
-from .domain import Award, Completion, Notification, ProfileStats, Unlock
+from .domain import (
+    Award, Completion, DetailAchievement, GameDetail, ModeUnlock, Notification, ProfileStats, Unlock,
+)
 from .errors import NotFoundError
 
 
@@ -17,6 +19,10 @@ def _unlock_values(account_id: int, unlock: Unlock) -> tuple[object, ...]:
         softcore = softcore or unlock.earned_at
     return (account_id, unlock.achievement_id, timestamp(unlock.earned_at), unlock.hardcore,
             timestamp(softcore), timestamp(hardcore))
+
+
+def _stored_mode(unlocked: int | None, date: str | None) -> ModeUnlock:
+    return ModeUnlock(None if unlocked is None else bool(unlocked), read_time(date))
 
 
 class Progress:
@@ -104,6 +110,41 @@ class Progress:
                 softcore_at=COALESCE(excluded.softcore_at,unlock.softcore_at),
                 hardcore_at=COALESCE(excluded.hardcore_at,unlock.hardcore_at)""",
                 (_unlock_values(account_id, unlock) for unlock in unlocks))
+
+    def game_detail(self, account_id: int, game_id: int) -> GameDetail | None:
+        with self._db.transaction() as db:
+            self._owner(db, account_id)
+            key = (account_id, game_id)
+            snapshot = db.execute(
+                "SELECT checked_at, cover, forum_topic FROM game_detail WHERE account_id=? AND game_id=?", key
+            ).fetchone()
+            if snapshot is None:
+                return None
+            rows = db.execute(
+                """SELECT * FROM game_detail_achievement WHERE account_id=? AND game_id=?
+                   ORDER BY display_order IS NULL, display_order, achievement_id""", key
+            )
+            achievements = tuple(DetailAchievement(
+                row["achievement_id"], row["title"], row["description"], row["points"], row["badge"],
+                _stored_mode(row["hardcore"], row["hardcore_at"]),
+                _stored_mode(row["softcore"], row["softcore_at"]), row["display_order"],
+            ) for row in rows)
+            return GameDetail(achievements, read_time(snapshot["checked_at"]), snapshot["cover"],
+                              snapshot["forum_topic"])
+
+    def save_game_detail(self, account_id: int, game_id: int, detail: GameDetail) -> None:
+        with self._db.transaction(write=True) as db:
+            self._owner(db, account_id)
+            key = (account_id, game_id)
+            db.execute("DELETE FROM game_detail WHERE account_id=? AND game_id=?", key)
+            db.execute("INSERT INTO game_detail VALUES (?,?,?,?,?)",
+                       (*key, timestamp(detail.checked_at), detail.cover, detail.forum_topic))
+            db.executemany(
+                "INSERT INTO game_detail_achievement VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                ((*key, row.id, row.title, row.description, row.points, row.badge,
+                  row.hardcore.unlocked, row.softcore.unlocked, timestamp(row.hardcore.date),
+                  timestamp(row.softcore.date), row.order) for row in detail.achievements),
+            )
 
     def finish_event_discovery(self, account_id: int, discovered: Iterable[int], now: datetime) -> int:
         with self._db.transaction(write=True) as db:

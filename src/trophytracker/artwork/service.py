@@ -304,10 +304,11 @@ class Artwork:
 
     def _matched_game(self, game: Game, request: ArtRequest, token: Cancellation,
                       console_name_fallback: str | None = None) -> ArtworkImage | None:
-        fragment = game.icon
-        if not fragment and request.game is not None and request.game.id == game.id:
-            fragment = request.fragment
+        fragment = request.fragment if request.kind == "game" and request.game == game else None
         image = self._ra_fragment(fragment, request.size, "images", token)
+        fallback = game.icon or (request.fragment if request.game == game else None)
+        if image is None and fallback != fragment:
+            image = self._ra_fragment(fallback, request.size, "images", token)
         if image is not None:
             return image
         console_name = self._console_name(game.console_id, console_name_fallback)

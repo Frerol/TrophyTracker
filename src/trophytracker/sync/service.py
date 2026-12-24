@@ -6,11 +6,12 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from ..domain import Award, Completion, Console, Credentials, Game, MetadataKind, ProfileStats
+from ..domain import Award, Completion, Console, Credentials, Game, GameDetail, MetadataKind, ProfileStats
 from ..errors import Cancelled, RequestError, ValidationError
 from ..foundation import Foundation
 from ..jobs import Cancellation, JobContext, JobProgress
 from .api import WebApi, utc_now
+from .detail import decode_detail, detail_due
 from .models import ActivityCard, ActivityResult, NowPlayingResult, SyncSummary
 from .normalize import Row, api_time, definitions, digest_list, image_url, integer, object_response, rows, string
 from .polling import activity, now_playing
@@ -166,6 +167,21 @@ class Sync:
         self._foundation.progress.save_profile(account_id, stats, completions, visible)
         ctx.report(JobProgress("Profile", 3, 3))
         return SyncSummary(values=1)
+
+    def game_detail(self, account_id: int, game_id: int, token: Cancellation, *,
+                    force: bool = False) -> GameDetail:
+        token.check()
+        progress = self._foundation.progress
+        cached = progress.game_detail(account_id, game_id)
+        if cached is not None and not force and not detail_due(cached, self._clock()):
+            return cached
+        credentials = self._foundation.accounts.credentials(account_id)
+        response = self._api.get("API_GetGameInfoAndUserProgress.php", credentials,
+                                 {"u": credentials.account.username, "g": game_id}, token)
+        detail = decode_detail(response, game_id, self._clock(), token)
+        token.check()
+        progress.save_game_detail(account_id, game_id, detail)
+        return detail
 
     def events(self, ctx: JobContext) -> SyncSummary:
         account_id = _account_id(ctx)

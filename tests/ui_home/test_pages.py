@@ -18,7 +18,7 @@ from trophytracker.library import Library
 from trophytracker.sync import ActivityCard, ActivityResult, LiveAchievement, NowPlayingResult
 from trophytracker.ui_home import create_awards, create_home
 from trophytracker.ui_home.home import _freshness
-from trophytracker.ui_shell.ports import Display, GameRoute, Page, Services
+from trophytracker.ui_shell.ports import Display, Page, Services
 
 
 class Explorer(Page):
@@ -346,8 +346,10 @@ class PagesTest(FoundationTest):
         self.assertTrue(view.item(0).text().startswith("NEW"))
         self.assertIn("0/12 achievements", view.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
         self.assertIn("Progress not synced yet", view.item(2).data(Qt.ItemDataRole.AccessibleTextRole))
-        view.itemClicked.emit(view.item(0))
-        self.shell.open_game.assert_called_once_with(GameRoute(20))
+        with patch("trophytracker.ui_home.awards.QDesktopServices.openUrl") as open_url:
+            view.itemClicked.emit(view.item(0))
+        self.assertEqual(open_url.call_args.args[0].toString(), "https://retroachievements.org/game/20")
+        self.shell.open_game.assert_not_called()
         page._mark.click()
         self.shell.drain()
         self.assertTrue(page._notice.isHidden())

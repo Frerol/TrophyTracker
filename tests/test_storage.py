@@ -44,7 +44,7 @@ class StorageTests(FoundationTest):
     def test_native_schema_and_legacy_datetime(self) -> None:
         """DATA-19, DATA-81, DATA-89."""
         with self.app.database.transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 28)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         self.assertEqual(read_time("2026-01-01 12:00:00"), datetime(2026, 1, 1, 12))
@@ -74,6 +74,8 @@ class StorageTests(FoundationTest):
         """DATA-72, DATA-73, DATA-83, DATA-84, DATA-90."""
         account = self.add_account()
         with self.app.database.transaction(write=True) as db:
+            db.execute("DROP TABLE game_detail_achievement")
+            db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
             db.execute("DROP TABLE credential_deletion")
             db.execute("PRAGMA user_version=26")
@@ -94,6 +96,8 @@ class StorageTests(FoundationTest):
     def test_backup_failure_does_not_migrate(self) -> None:
         """DATA-72."""
         with self.app.database.transaction(write=True) as db:
+            db.execute("DROP TABLE game_detail_achievement")
+            db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
             db.execute("PRAGMA user_version=27")
         with patch("trophytracker.database.automatic_backup", side_effect=StorageError("failed")):
@@ -163,6 +167,8 @@ class StorageTests(FoundationTest):
             old.touch()
             os.utime(old, (index + 100, index + 100))
         with self.app.database.transaction(write=True) as db:
+            db.execute("DROP TABLE game_detail_achievement")
+            db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
             db.execute("PRAGMA user_version=27")
         self.app.database.initialize()

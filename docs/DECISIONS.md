@@ -1,7 +1,7 @@
 # Implementation decisions
 
 - The native database uses its own schema and a native format sentinel. Native
-  versions 26 to 28 are the initial migration chain, with 28 current. Fresh
+  versions 26 to 28 are the initial migration chain, with 29 current. Fresh
   creation applies the chain in one transaction and upgrades apply one
   transaction per version, following a verified backup. Historical layouts from
   the existing application enter through the read-only import flow. A file
@@ -56,9 +56,18 @@
   baseline cards. Explicit single-file scan goes straight to the console and
   file picker. The full sidebar stays at minimum size. Close-to-tray and its
   preference belong to the tray milestone. Emulator removal requires
-  confirmation. Planned game detail uses cached values and refreshes once
-  ten minutes old.
+  confirmation.
 - For matched ROMs, fall back to adjacent artwork after cached or downloaded
   RetroAchievements artwork and Libretro box art. Use the same adjacent-file
   lookup as for unmatched ROMs. The painted Library Play control is 40 px
   high, with fixed space above it for the missing-emulator label.
+- Game detail opens in Hardcore and remembers its mode, filter, sort, selection
+  and scroll while an achievement is open. Details refresh at ten minutes or on
+  request. Migration 29 adds account-scoped game snapshots with nullable
+  definition fields and per-mode state and dates. Existing catalog definitions
+  and legacy unlocks can render before the first successful detail response.
+  A legacy date is used only for its recorded mode. The RetroAchievements
+  endpoint's general unlock date can equal the hardcore date for a single
+  hardcore unlock. Softcore is unavailable when the response does not
+  independently establish it. Mode totals stay unavailable when a row's mode
+  state cannot be established. [RetroAchievements User Game Progress API](https://api-docs.retroachievements.org/v1/get-game-info-and-user-progress)

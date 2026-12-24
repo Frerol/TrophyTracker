@@ -2,8 +2,8 @@
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPixmap
+from PySide6.QtCore import QUrl, QModelIndex, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QDesktopServices, QColor, QFont, QKeyEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QListView, QListWidget, QListWidgetItem, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QTabWidget,
     QVBoxLayout, QWidget,
@@ -14,7 +14,7 @@ from ..domain import Award, CatalogRow, Notification
 from ..errors import TrackerError
 from ..jobs import Cancellation
 from ..ui_shell.components import Button, label
-from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
+from ..ui_shell.ports import Display, Page, Services, ShellPort
 from ..ui_shell.theme import COLORS, PAGE_MARGINS
 from .widgets import counted, pixmap, wrapped
 
@@ -282,7 +282,8 @@ class AwardsPage(Page):
         self._shell.submit(work, done, failed, display=self._display)
 
     def _open_event(self, item: QListWidgetItem) -> None:
-        self._shell.open_game(GameRoute(item.data(Qt.ItemDataRole.UserRole)))
+        game_id = item.data(Qt.ItemDataRole.UserRole)
+        QDesktopServices.openUrl(QUrl(f"https://retroachievements.org/game/{game_id}"))
 
     def image(self, request: ArtRequest | None) -> QPixmap | None:
         if request is None or request in self._failed:

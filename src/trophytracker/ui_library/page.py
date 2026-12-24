@@ -22,7 +22,7 @@ from ..jobs import Cancellation, JobSnapshot, JobState
 from ..library import ScanResult, suggest_title
 from ..roms import rom_title
 from ..ui_shell.components import Button, FlowLayout, Panel, label, search_field
-from ..ui_shell.ports import Display, Page, Services, ShellPort
+from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import CARD_GAP, PAGE_MARGINS
 from .covers import COVER_SIZE, CoverCache, image_from_artwork
 from .folders import create_folders_dialog
@@ -225,7 +225,7 @@ class LibraryPage(Page):
         self.grid = CoverGrid(self._covers)
         self.grid.cover_requested.connect(self._request_cover)
         self.grid.activated.connect(self._activate_index)
-        self.grid.play_requested.connect(self._activate_index)
+        self.grid.play_requested.connect(self._play_index)
         self.grid.context_requested.connect(self._show_context_menu)
         self.content_stack.addWidget(self.empty_panel)
         self.content_stack.addWidget(self.grid)
@@ -968,6 +968,15 @@ class LibraryPage(Page):
     def _activate_index(self, index: int) -> None:
         entries = self.grid.entries
         if 0 <= index < len(entries):
+            game = entries[index].game
+            if game is not None:
+                self._shell.open_game(GameRoute(game.id))
+            else:
+                self._play_entry(entries[index])
+
+    def _play_index(self, index: int) -> None:
+        entries = self.grid.entries
+        if 0 <= index < len(entries):
             self._play_entry(entries[index])
 
     def _play_entry(self, entry: LibraryEntry) -> None:
@@ -1099,6 +1108,7 @@ class LibraryPage(Page):
                            lambda *_: self._begin_match(entry, change=False))
             menu.addAction("Choose cover", lambda *_: self._choose_cover(entry))
         else:
+            menu.addAction("View achievements", lambda: self._shell.open_game(GameRoute(entry.game.id)))
             menu.addAction("Change match",
                            lambda *_: self._begin_match(entry, change=True))
             if any(copy.manual for copy in entry.copies):

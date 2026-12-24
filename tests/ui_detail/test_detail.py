@@ -1,0 +1,432 @@
+"""Game and achievement detail requirements with a fake API and temporary storage."""
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from time import monotonic, sleep
+from unittest.mock import Mock, patch
+
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit, QVBoxLayout
+
+from tests.support import FoundationTest, NOW
+from trophytracker.database import Database
+from trophytracker.domain import Achievement, Console, EmulatorConfig, Fingerprint, Game, Unlock
+from trophytracker.errors import AuthenticationError, Cancelled, NotFoundError, RateLimitError, RequestError
+from trophytracker.jobs import Cancellation
+from trophytracker.launch import Launch
+from trophytracker.sync import Sync
+from trophytracker.ui_detail import AchievementPage, GamePage
+from trophytracker.ui_detail.data import read_local
+from trophytracker.ui_shell.ports import AchievementRoute, GameRoute, Page, Services
+from trophytracker.ui_shell.window import MainWindow, WindowState
+
+APP = QApplication.instance() or QApplication([])
+GAME = 42
+
+
+def response() -> dict:
+    rows = {}
+    for index in range(1, 43):
+        points = 60 if index == 1 else 10
+        row = {"ID": index, "Title": f"Achievement {index:02d}", "Points": points,
+               "Description": "Explore the depths of Zebes.", "BadgeName": str(index), "DisplayOrder": index}
+        if index <= 34:
+            row["DateEarnedHardcore"] = "2026-12-22 20:00:00"
+            row["DateEarned"] = "2026-12-22 20:00:00"
+        if index == 35:
+            row.update(Title="No Pause", Points=50, Description="Finish without pausing.")
+        if 36 <= index <= 41:
+            row["Points"] = 8
+        if index == 42:
+            row["Points"] = 12
+        rows[str(index)] = row
+    return {"ID": GAME, "NumAchievements": 42, "Achievements": rows, "ForumTopicID": 12}
+
+
+class FakeApi:
+    def __init__(self) -> None:
+        self.data = response()
+        self.error = None
+        self.calls = []
+        self.before_return = None
+
+    def get(self, endpoint, credentials, parameters, token):
+        self.calls.append((endpoint, credentials.account.id, parameters))
+        if self.before_return:
+            self.before_return()
+        if self.error:
+            raise self.error
+        return self.data
+
+
+class DetailFixture(FoundationTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.alice = self.add_account()
+        self.app.accounts.activate(self.alice)
+        self.app.catalog.save_consoles((Console(3, "Super Nintendo"),))
+        self.app.catalog.save_games((Game(GAME, 3, "Super Metroid", has_achievements=True),))
+        self.api = FakeApi()
+        self.now = datetime.now(UTC)
+        self.sync = Sync(self.app, self.api, lambda account, token: 0, clock=lambda: self.now)
+        self.launch = Launch(self.app)
+        self.art = Mock()
+        self.art.load.return_value = None
+        self.services = Services(self.app, None, self.sync, self.art, self.launch, None)
+
+    def cache(self, *, force: bool = False):
+        return self.sync.game_detail(self.alice, GAME, Cancellation(), force=force)
+
+    def rom(self) -> Path:
+        path = self.paths.root / "Super Metroid.sfc"
+        path.touch()
+        self.app.roms.save_scan(self.alice, path, 3, None, Fingerprint(0, 0), NOW, None)
+        copy = self.app.roms.by_path(self.alice, path)
+        self.app.roms.set_match(self.alice, copy.id, GAME, manual=True)
+        return path
+
+
+class DetailDataTests(DetailFixture):
+    def test_mode_dates_freshness_and_account_isolation(self) -> None:
+        """PLAN-GAME-5, PLAN-GAME-6, PLAN-ACH-4."""
+        rows = self.api.data["Achievements"]
+        rows["1"]["DateEarned"] = "2025-01-01 12:00:00"
+        rows["35"]["DateEarned"] = "2025-01-02 12:00:00"
+        del rows["42"]["Points"]
+        detail = self.cache()
+        self.assertEqual(self.api.calls, [("API_GetGameInfoAndUserProgress.php", self.alice,
+                                           {"u": "Alice", "g": GAME})])
+        first, same, soft = detail.achievements[0], detail.achievements[1], detail.achievements[34]
+        self.assertLess(first.softcore.date, first.hardcore.date)
+        self.assertIsNone(same.softcore.date)
+        self.assertFalse(soft.hardcore.unlocked)
+        self.assertTrue(soft.softcore.unlocked)
+        self.assertIsNone(detail.achievements[-1].points)
+        self.now += timedelta(minutes=9, seconds=59)
+        self.assertEqual(self.cache(), detail)
+        self.assertEqual(len(self.api.calls), 1)
+        self.now += timedelta(seconds=1)
+        self.assertEqual(self.cache().checked_at, self.now)
+        self.cache(force=True)
+        self.assertEqual(len(self.api.calls), 3)
+        bob = self.add_account("Bob")
+        self.assertIsNone(self.app.progress.game_detail(bob, GAME))
+
+    def test_failed_or_cancelled_fetch_leaves_last_good_snapshot(self) -> None:
+        """PLAN-GAME-5, PLAN-ACH-3."""
+        snapshot = self.cache()
+        for error in (RequestError("Offline"), RateLimitError("Rate limited"),
+                      AuthenticationError("Unauthorized")):
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                self.api.error = error
+                self.cache(force=True)
+        self.api.error = None
+        self.api.data["Achievements"].pop("2")
+        with self.assertRaises(RequestError):
+            self.cache(force=True)
+        self.api.data = response()
+        token = Cancellation()
+        self.api.before_return = token.cancel
+        with self.assertRaises(Cancelled):
+            self.sync.game_detail(self.alice, GAME, token, force=True)
+        self.assertEqual(self.app.progress.game_detail(self.alice, GAME), snapshot)
+
+    def test_removed_account_cannot_publish_response(self) -> None:
+        """PLAN-GAME-5."""
+        self.cache()
+        def remove() -> None:
+            with self.app.database.transaction(write=True) as db:
+                db.execute("DELETE FROM account WHERE id=?", (self.alice,))
+
+        self.api.before_return = remove
+        with self.assertRaises(NotFoundError):
+            self.cache(force=True)
+        with self.app.database.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM game_detail_achievement").fetchone()[0], 0)
+
+    def test_v28_upgrade_preserves_legacy_dates_without_cross_mode_inference(self) -> None:
+        """PLAN-ACH-4, DATA-82."""
+        self.app.catalog.save_achievements(GAME, (Achievement(35, GAME, "No Pause", "", 50),))
+        self.app.progress.save_unlocks(self.alice, (Unlock(35, NOW, True),))
+        with self.app.database.transaction(write=True) as db:
+            db.execute("DROP TABLE game_detail_achievement")
+            db.execute("DROP TABLE game_detail")
+            db.execute("PRAGMA user_version=28")
+        Database(self.paths.database).initialize()
+        saved = read_local(self.services, self.alice, GAME, Cancellation()).progress.achievements[0]
+        self.assertEqual(saved.hardcore.date, NOW)
+        self.assertIsNone(saved.softcore.date)
+        self.assertIsNone(saved.softcore.unlocked)
+        self.assertEqual(self.app.accounts.get(self.alice).username, "Alice")
+
+    def test_successful_empty_set_is_cached(self) -> None:
+        """PLAN-GAME-5, PLAN-GAME-6."""
+        self.api.data.update(NumAchievements=0, Achievements={})
+        detail = self.cache()
+        self.assertEqual(detail.achievements, ())
+        self.assertEqual(self.cache(), detail)
+        self.assertEqual(len(self.api.calls), 1)
+
+
+class Origin(Page):
+    def __init__(self) -> None:
+        super().__init__()
+        self.query = QLineEdit("Metroid")
+        QVBoxLayout(self).addWidget(self.query)
+
+
+class DetailWindowTests(DetailFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.window = MainWindow(self.services, self.app.accounts.all(), WindowState(), "", QIcon(),
+                                 lambda services, shell: {name: Origin() for name in
+                                                          ("home", "library", "lists", "settings")})
+        self.addCleanup(self.finish_window)
+        self.window.show()
+        self.window.navigate("library")
+
+    def wait(self, predicate) -> None:
+        deadline = monotonic() + 2
+        while not predicate() and monotonic() < deadline:
+            APP.processEvents()
+            sleep(0.002)
+        self.assertTrue(predicate())
+
+    def finish_window(self) -> None:
+        self.window.close()
+        self.wait(lambda: not self.window.isVisible())
+        self.dispose(self.window)
+
+    def dispose(self, widget) -> None:
+        widget.close()
+        widget.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def open_game(self) -> GamePage:
+        self.window.open_game(GameRoute(GAME))
+        page = self.window._active_page()
+        self.wait(lambda: page.local is not None and page.local.progress.checked_at is not None)
+        return page
+
+    def test_hardcore_acceptance_filters_and_contextual_back(self) -> None:
+        """PLAN-GAME-1 through PLAN-GAME-4, PLAN-ACH-1 and PLAN-ACH-2."""
+        rom = self.rom()
+        self.app.emulators.save(EmulatorConfig(3, self.paths.root / "snes9x"))
+        root = self.window._active_page()
+        root.query.setSelection(0, 3)
+        page = self.open_game()
+        self.assertTrue(self.window._nav["library"].isChecked())
+        self.assertIn("Back to Library", page.back_button.text())
+        self.assertIn("34/42 achievements", page.metrics.text())
+        self.assertIn("390/500 points", page.metrics.text())
+        self.assertIn(str(rom), page.installation.text())
+        self.assertTrue(page.play.isVisible())
+        page.filter.setCurrentIndex(2)
+        page.sort.setCurrentIndex(1)
+        self.assertEqual(page.table.rowCount(), 8)
+        self.assertEqual(page.table.item(0, 0).text(), "No Pause")
+        page.table.selectRow(0)
+        page.view.click()
+        achievement = self.window._active_page()
+        self.assertIsInstance(achievement, AchievementPage)
+        self.wait(lambda: achievement.title.text() == "No Pause")
+        self.assertIn("Super Metroid achievements", achievement.back_button.text())
+        self.assertIn("50 points", achievement.points.text())
+        self.assertIn("not unlocked for Alice", achievement.account_progress.text())
+        for chip in (achievement.hard_state, achievement.soft_state):
+            self.assertIn("Locked · No unlock date recorded", chip.text())
+        QTest.keyClick(achievement, Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
+        self.wait(lambda: self.window._active_page() is page)
+        self.assertEqual((page.mode.currentIndex(), page.filter.currentIndex(), page.sort.currentIndex()), (0, 2, 1))
+        self.assertEqual(page.table.currentRow(), 0)
+        page.back_button.click()
+        self.assertIs(self.window._active_page(), root)
+        self.assertEqual(root.query.selectedText(), "Met")
+
+    def test_cached_offline_uninstalled_and_softcore_only(self) -> None:
+        """PLAN-GAME-3, PLAN-GAME-5, PLAN-ACH-2, PLAN-ACH-3."""
+        self.api.data["Achievements"]["35"]["DateEarned"] = "2025-01-02 12:00:00"
+        self.cache()
+        self.api.error = RequestError("Connection unavailable.")
+        page = self.open_game()
+        self.assertTrue(page.play.isHidden())
+        self.assertIn("not in your library", page.installation.text())
+        stamp = page.fresh.text()
+        page.refresh_button.click()
+        self.wait(lambda: "Connection unavailable" in page.status.text())
+        self.assertEqual(stamp, page.fresh.text())
+        self.assertEqual(page.table.rowCount(), 42)
+        page.mode.setCurrentIndex(1)
+        page.filter.setCurrentIndex(1)
+        self.assertEqual(page.table.rowCount(), 1)
+        page.table.setCurrentCell(0, 0)
+        with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
+            page.ra.click()
+        self.assertEqual(open_url.call_args.args[0].toString(), f"https://retroachievements.org/game/{GAME}")
+        page.view.click()
+        achievement = self.window._active_page()
+        self.wait(lambda: achievement.title.text() == "No Pause")
+        self.assertIn("Softcore · Unlocked · 2025-01-02", achievement.soft_state.text())
+        self.assertIn("Hardcore · Locked", achievement.hard_state.text())
+        self.assertIn("does not detect unlocks", " ".join(label.text() for label in achievement.findChildren(type(achievement.title))))
+        with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
+            achievement.ra.click()
+        self.assertEqual(open_url.call_args.args[0].toString(), "https://retroachievements.org/achievement/35")
+
+    def test_cold_offline_and_authentication_feedback(self) -> None:
+        """PLAN-GAME-5."""
+        self.api.error = AuthenticationError("Failed")
+        self.window.open_game(GameRoute(GAME))
+        page = self.window._active_page()
+        self.wait(lambda: "not available offline" in page.status.text())
+        self.assertIn("Check its API key", page.status.text())
+        self.assertIn("Unavailable", page.metrics.text())
+        self.assertIsNone(self.app.progress.game_detail(self.alice, GAME))
+
+    def test_emulator_configuration_and_visible_badge_budget(self) -> None:
+        """PLAN-GAME-3, PLAN-GAME-6."""
+        self.rom()
+        page = self.open_game()
+        self.wait(lambda: not page.table._pending and any(
+            call.args[0].kind == "award" for call in self.art.load.call_args_list))
+        badges = [call.args[0] for call in self.art.load.call_args_list if call.args[0].kind == "award"]
+        self.assertLess(len(badges), 42)
+        self.assertTrue(page.play.isHidden())
+        self.assertTrue(page.configure.isVisible())
+        with patch.object(self.window, "configure_emulator") as configure:
+            page.configure.click()
+        configure.assert_called_once_with(3)
+
+    def test_account_switch_drops_nested_details(self) -> None:
+        """PLAN-GAME-1, PLAN-ACH-1, GUI-ACCT-4."""
+        self.open_game()
+        self.window.open_achievement(AchievementRoute(GAME, 35))
+        bob = self.app.accounts.get(self.add_account("Bob"))
+        self.window._change_display(bob, home=True)
+        self.assertEqual(self.window._details, [])
+        self.assertEqual(self.window.display().account, bob)
+        self.assertEqual(self.window._destination, "home")
+
+    def test_available_copy_launch_and_add_to_list(self) -> None:
+        """PLAN-GAME-3, PLAN-ACH-3."""
+        self.rom()
+        self.app.emulators.save(EmulatorConfig(3, self.paths.root / "fake-emulator"))
+        backlog = self.app.lists.create(self.alice, "Backlog")
+        page = self.open_game()
+        page.add.click()
+        from PySide6.QtWidgets import QMenu
+        self.wait(lambda: bool(page.add.findChildren(QMenu)))
+        menu = page.add.findChild(QMenu)
+        next(action for action in menu.actions() if action.text() == "Backlog").trigger()
+        menu.close()
+        self.wait(lambda: page.status.text() == "Game added to list.")
+        self.assertEqual(self.app.lists.memberships(self.alice, GAME), (backlog.id,))
+        from trophytracker.errors import LaunchError
+        with patch.object(self.launch, "play_game", side_effect=LaunchError("Could not start emulator.")) as play:
+            page.play.click()
+            self.wait(lambda: page.status.text() == "Could not start emulator.")
+        play.assert_called_once_with(self.alice, GAME)
+        self.assertTrue(page.configure.isVisible())
+
+    def test_catalog_and_list_activation_preserve_existing_actions(self) -> None:
+        """PLAN-GAME-1, GUI-EXP-7."""
+        from trophytracker.ui_catalog.table import GameTable
+        from trophytracker.domain import CatalogRow
+        shell = Mock()
+        row = CatalogRow(self.app.catalog.game(GAME), None, False)
+        for explorer in (True, False):
+            table = GameTable(explorer, self.services, shell)
+            self.addCleanup(self.dispose, table)
+            table.resize(740, 300)
+            table.show()
+            table.replace((row,), {3: "Super Nintendo"})
+            table.setCurrentIndex(table.rows.index(0, 0))
+            actions = Mock()
+            table.action_requested.connect(actions)
+            QTest.keyClick(table, Qt.Key.Key_Return)
+            shell.open_game.assert_called_once_with(GameRoute(GAME))
+            shell.reset_mock()
+            QTest.keyClick(table, Qt.Key.Key_Space)
+            actions.assert_called_once_with(GAME)
+            pos = table.visualRect(table.currentIndex()).center()
+            QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+            if explorer:
+                QTest.mouseDClick(table.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+            shell.open_game.assert_called_once_with(GameRoute(GAME))
+            shell.reset_mock()
+            table.open_selected()
+            shell.open_game.assert_called_once_with(GameRoute(GAME))
+            shell.reset_mock()
+
+    def test_return_retains_achievement_scroll_and_filter(self) -> None:
+        """PLAN-ACH-1."""
+        page = self.open_game()
+        page.mode.setCurrentIndex(1)
+        page.sort.setCurrentIndex(2)
+        page.table.setCurrentCell(21, 0)
+        scroll = page.table.verticalScrollBar()
+        scroll.setValue(900)
+        previous = scroll.value()
+        self.assertGreater(previous, 0)
+        page.view.click()
+        achievement = self.window._active_page()
+        self.wait(lambda: achievement.local is not None)
+        achievement.back_button.click()
+        self.wait(lambda: page._read is None)
+        self.assertEqual(scroll.value(), previous)
+        self.assertEqual(page.table.currentRow(), 21)
+        self.assertEqual((page.mode.currentIndex(), page.sort.currentIndex()), (1, 2))
+
+    def test_library_click_enter_and_menu_keep_play_separate(self) -> None:
+        """PLAN-GAME-1, PLAN-GAME-3."""
+        from trophytracker.ui_library import create_library
+        shell = Mock()
+        shell.display.return_value = self.window.display()
+        self.rom()
+        page = create_library(self.services, shell)
+        self.addCleanup(self.dispose, page)
+        page.resize(800, 640)
+        page.show()
+        page.content_stack.setCurrentWidget(page.grid)
+        entries = self.app.roms.entries(self.alice)
+        page.grid.set_data(entries, {3: "Super Nintendo"}, {3})
+        APP.processEvents()
+        with patch.object(page, "_play_entry") as play:
+            QTest.mouseClick(page.grid.viewport(), Qt.MouseButton.LeftButton,
+                             pos=page.grid.play_rect(0).center())
+        play.assert_called_once_with(entries[0])
+        shell.open_game.assert_not_called()
+
+        QTest.mouseClick(page.grid.viewport(), Qt.MouseButton.LeftButton,
+                         pos=page.grid.card_rect(0).topLeft() + QPoint(24, 24))
+        shell.open_game.assert_called_once_with(GameRoute(GAME))
+        shell.open_game.reset_mock()
+        QTest.keyClick(page.grid, Qt.Key.Key_Return)
+        shell.open_game.assert_called_once_with(GameRoute(GAME))
+        shell.open_game.reset_mock()
+        menu = page.build_context_menu(0)
+        next(action for action in menu.actions() if action.text() == "View achievements").trigger()
+        shell.open_game.assert_called_once_with(GameRoute(GAME))
+
+    def test_continue_playing_row_and_button_route_in_app(self) -> None:
+        """PLAN-GAME-1."""
+        from trophytracker.ui_catalog import create_explorer
+        from trophytracker.ui_home import create_home
+        from trophytracker.ui_home.home import _HomeData
+        from trophytracker.ui_shell.components import Button
+        shell = Mock()
+        shell.display.return_value = self.window.display()
+        self.rom()
+        page = create_home(self.services, shell, create_explorer(self.services, shell))
+        self.addCleanup(self.dispose, page)
+        entries = self.app.roms.entries(self.alice)
+        row = page._continue_row(entries[0], _HomeData(None, entries, {3: "Super Nintendo"},
+                                                      frozenset(), 0, 0, 0))
+        self.addCleanup(self.dispose, row)
+        row.show()
+        QTest.mouseClick(row, Qt.MouseButton.LeftButton)
+        shell.open_game.assert_called_once_with(GameRoute(GAME))
+        shell.open_game.reset_mock()
+        next(button for button in row.findChildren(Button) if button.text() == "Achievements").click()
+        shell.open_game.assert_called_once_with(GameRoute(GAME))

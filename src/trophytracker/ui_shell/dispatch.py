@@ -7,7 +7,7 @@ from threading import Thread
 from typing import Any, TypeVar
 
 from ..diagnostics import redactor
-from ..errors import Cancelled, TrackerError
+from ..errors import AuthenticationError, Cancelled, RateLimitError, RequestError, TrackerError
 from ..jobs import Cancellation
 from .ports import Display
 
@@ -22,7 +22,9 @@ def _consume(inbox: SimpleQueue, results: SimpleQueue) -> None:
                 token.check()
             result = work(token)
         except TrackerError as error:
-            error_type = Cancelled if isinstance(error, Cancelled) else TrackerError
+            error_type = type(error) if type(error) in (
+                AuthenticationError, Cancelled, RateLimitError, RequestError
+            ) else TrackerError
             results.put((number, None, error_type(redactor.redact(str(error)))))
         except BaseException:
             logging.getLogger(__name__).error("Unexpected background operation failure")

@@ -14,7 +14,7 @@ from ..artwork import ArtRequest, ArtworkImage
 from ..domain import CatalogRow
 from ..errors import TrackerError
 from ..jobs import Cancellation
-from ..ui_shell.ports import Display, Services, ShellPort
+from ..ui_shell.ports import Display, GameRoute, Services, ShellPort
 from ..ui_shell.theme import COLORS
 
 EXPLORER_HEADERS = ("Title", "Console", "Type", "Median Time", "Installed", "Progress", "")
@@ -156,7 +156,7 @@ class GameTable(QTableView):
         self.setItemDelegate(RowPainter(self))
         self.setAccessibleName("Catalog results" if explorer else "Games in selected list")
         self.setAccessibleDescription(
-            "Use arrow keys to select a game. Press Enter or Space for its action."
+            "Use arrow keys to select a game. Press Enter to view achievements or Space for list actions."
         )
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -190,6 +190,17 @@ class GameTable(QTableView):
         self._art_timer = QTimer(self, singleShot=True, interval=0)
         self._art_timer.timeout.connect(self._load_visible)
         self.verticalScrollBar().valueChanged.connect(self.schedule_art)
+        if explorer:
+            self.doubleClicked.connect(self._open_row)
+        else:
+            self.clicked.connect(self._open_row)
+
+    def open_selected(self) -> None:
+        self._open_row(self.currentIndex().siblingAtColumn(0))
+
+    def _open_row(self, index: QModelIndex) -> None:
+        if index.isValid() and index.column() < self.rows.columnCount() - 1:
+            self._shell.open_game(GameRoute(self.rows.rows[index.row()].game.id))
 
     def action_rect(self, rect: QRect) -> QRect:
         size = 36 if self.rows.explorer else 40
@@ -206,9 +217,13 @@ class GameTable(QTableView):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         index = self.currentIndex()
-        if index.isValid() and event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return, Qt.Key.Key_Space):
-            self.action_requested.emit(self.rows.rows[index.row()].game.id)
-            return
+        if index.isValid():
+            if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+                self._open_row(index.siblingAtColumn(0))
+                return
+            if event.key() == Qt.Key.Key_Space:
+                self.action_requested.emit(self.rows.rows[index.row()].game.id)
+                return
         super().keyPressEvent(event)
 
     def replace(self, rows: tuple[CatalogRow, ...], consoles: dict[int, str], *, retain: bool = True) -> None:
