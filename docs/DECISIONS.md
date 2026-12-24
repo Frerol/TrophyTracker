@@ -68,6 +68,11 @@
   and legacy unlocks can render before the first successful detail response.
   A legacy date is used only for its recorded mode. The RetroAchievements
   endpoint's general unlock date can equal the hardcore date for a single
-  hardcore unlock. Softcore is unavailable when the response does not
-  independently establish it. Mode totals stay unavailable when a row's mode
-  state cannot be established. [RetroAchievements User Game Progress API](https://api-docs.retroachievements.org/v1/get-game-info-and-user-progress)
+  hardcore unlock. A hardcore unlock also counts as unlocked in softcore,
+  without adding the modes together. The general unlock date is shown as a
+  separate softcore date only when it is earlier than the hardcore date;
+  otherwise the softcore state is unlocked with no separate date and is
+  described as unlocked with hardcore. Cached hardcore unlocks without a stored
+  softcore state read as softcore unlocked without a schema migration. Mode
+  totals stay unavailable only when a row's mode state cannot be established.
+  [RetroAchievements User Game Progress API](https://api-docs.retroachievements.org/v1/get-game-info-and-user-progress)

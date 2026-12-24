@@ -106,9 +106,9 @@ class BadgeOrderTests(DetailFixture):
 
         page.mode.setCurrentIndex(1)
         softcore_points = [row.id for row in page._rows]
-        self.assertEqual(softcore_points, [35, 1, 42, *range(2, 35), *range(36, 42)])
+        self.assertEqual(softcore_points, [1, 35, *range(2, 35), 42, *range(36, 42)])
         page.sort.setCurrentIndex(0)
-        self.assertEqual([row.id for row in page._rows], [35, *range(1, 35), *range(36, 43)])
+        self.assertEqual([row.id for row in page._rows], list(range(1, 43)))
         page.mode.setCurrentIndex(0)
         self.assertEqual([row.id for row in page._rows], list(range(1, 43)))
 
@@ -157,9 +157,13 @@ class BadgeOrderTests(DetailFixture):
         page.mode.setCurrentIndex(1)
         self.scroll_to(page, 0)
         self.wait_row(page, 0)
-        self.assertEqual(page.table.item(0, 0).text(), "No Pause")
-        self.assertIn("Unlocked in softcore", page.table.item(0, 3).text())
+        self.assertEqual(page.table.item(0, 0).text(), "Achievement 01")
+        self.assertIn("Unlocked with hardcore", page.table.item(0, 3).text())
         self.assertFalse(self.is_grey(self.icon_color(page, 0)))
+        self.scroll_to(page, 34)
+        self.wait_row(page, 34)
+        self.assertEqual(page.table.item(34, 0).text(), "No Pause")
+        self.assertIn("Unlocked in softcore", page.table.item(34, 3).text())
         self.assertEqual(sum(1 for request in self.badge_calls
                              if request.fragment == "/Badge/35.png"), 1)
 
@@ -184,8 +188,8 @@ class BadgeOrderTests(DetailFixture):
         page.filter.setCurrentIndex(0)
         self.assertEqual(page._rows[page.table.currentRow()].id, 35)
         page.mode.setCurrentIndex(1)
-        self.assertEqual(page.table.currentRow(), 0)
-        self.assertEqual(page._rows[0].id, 35)
+        self.assertEqual(page.table.currentRow(), 1)
+        self.assertEqual(page._rows[1].id, 35)
         self.assertTrue(page.view.isEnabled())
         page.view.click()
         achievement = self.window._active_page()

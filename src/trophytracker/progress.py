@@ -25,6 +25,25 @@ def _stored_mode(unlocked: int | None, date: str | None) -> ModeUnlock:
     return ModeUnlock(None if unlocked is None else bool(unlocked), read_time(date))
 
 
+def _earlier(candidate: datetime | None, hardcore: datetime | None) -> datetime | None:
+    if candidate is None or hardcore is None:
+        return None
+    if (candidate.utcoffset() is None) != (hardcore.utcoffset() is None):
+        return None
+    return candidate if candidate < hardcore else None
+
+
+def _stored_modes(hardcore: int | None, hardcore_at: str | None,
+                  softcore: int | None, softcore_at: str | None) -> tuple[ModeUnlock, ModeUnlock]:
+    hard_date = read_time(hardcore_at)
+    hard = ModeUnlock(None if hardcore is None else bool(hardcore), hard_date)
+    soft_date = read_time(softcore_at)
+    if hardcore is not None and bool(hardcore) and softcore is None:
+        # Older snapshots stored a hardcore unlock without inferring softcore.
+        return hard, ModeUnlock(True, _earlier(soft_date, hard_date))
+    return hard, ModeUnlock(None if softcore is None else bool(softcore), soft_date)
+
+
 class Progress:
     def __init__(self, db: Database) -> None:
         self._db = db
@@ -124,12 +143,15 @@ class Progress:
                 """SELECT * FROM game_detail_achievement WHERE account_id=? AND game_id=?
                    ORDER BY display_order IS NULL, display_order, achievement_id""", key
             )
-            achievements = tuple(DetailAchievement(
-                row["achievement_id"], row["title"], row["description"], row["points"], row["badge"],
-                _stored_mode(row["hardcore"], row["hardcore_at"]),
-                _stored_mode(row["softcore"], row["softcore_at"]), row["display_order"],
-            ) for row in rows)
-            return GameDetail(achievements, read_time(snapshot["checked_at"]), snapshot["cover"],
+            achievements = []
+            for row in rows:
+                hard, soft = _stored_modes(row["hardcore"], row["hardcore_at"],
+                                           row["softcore"], row["softcore_at"])
+                achievements.append(DetailAchievement(
+                    row["achievement_id"], row["title"], row["description"], row["points"], row["badge"],
+                    hard, soft, row["display_order"],
+                ))
+            return GameDetail(tuple(achievements), read_time(snapshot["checked_at"]), snapshot["cover"],
                               snapshot["forum_topic"])
 
     def save_game_detail(self, account_id: int, game_id: int, detail: GameDetail) -> None:

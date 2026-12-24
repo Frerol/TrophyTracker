@@ -16,10 +16,17 @@ from .page import DetailPage, date_text, external, plain
 _UNAVAILABLE = "Unavailable"
 
 
-def state_text(mode: ModeUnlock, name: str) -> str:
+def state_text(mode: ModeUnlock, name: str, *, via_hardcore: bool = False) -> str:
+    if via_hardcore:
+        return "Unlocked with hardcore"
     if mode.unlocked is None:
         return "Progress unavailable"
     return f"Unlocked in {name.lower()}" if mode.unlocked else "Locked"
+
+
+def _softcore_via_hardcore(row: DetailAchievement) -> bool:
+    return (row.softcore.unlocked is True and row.softcore.date is None
+            and row.hardcore.unlocked is True)
 
 
 def points_text(points: int | None) -> str:
@@ -246,9 +253,11 @@ class GamePage(DetailPage):
         self.table.setRowCount(len(selected))
         current = -1
         for index, row in enumerate(selected):
+            via_hardcore = not hard and _softcore_via_hardcore(row)
             for column, value in enumerate((row.title or "Title unavailable", row.description or "Description unavailable",
                                             str(row.points) if row.points is not None else _UNAVAILABLE,
-                                            state_text(row.mode(hard), self.mode.currentText()))):
+                                            state_text(row.mode(hard), self.mode.currentText(),
+                                                       via_hardcore=via_hardcore))):
                 item = QTableWidgetItem(value)
                 item.setToolTip(value)
                 if column == 0:
@@ -347,10 +356,12 @@ class AchievementPage(DetailPage):
         else:
             badge_unlocked = row.hardcore.unlocked is True or row.softcore.unlocked is True
         name = "Hardcore" if self.hardcore else "Softcore"
+        soft_via_hardcore = _softcore_via_hardcore(row)
         self.title.setText(row.title or "Achievement title unavailable")
         self.description.setText(row.description or "Description unavailable")
         self.points.setText(points_text(row.points))
-        self.pill.setText(state_text(mode, name))
+        self.pill.setText(state_text(mode, name,
+                                     via_hardcore=not self.hardcore and soft_via_hardcore))
         set_tone(self.pill, "gold" if mode.unlocked else "")
         account = self.display.account.username if self.display.account else "the displayed account"
         states = (row.hardcore.unlocked, row.softcore.unlocked)
@@ -362,9 +373,14 @@ class AchievementPage(DetailPage):
             self.account_progress.setText(f"Unlock status is unavailable for {account}.")
         for chip, state, mode_name in ((self.hard_state, row.hardcore, "Hardcore"),
                                         (self.soft_state, row.softcore, "Softcore")):
-            text = "Unlocked" if state.unlocked else "Locked" if state.unlocked is False else _UNAVAILABLE
-            chip.setText(f"{mode_name} · {text} · {date_text(state.date)}")
+            if mode_name == "Softcore" and soft_via_hardcore:
+                chip.setText("Softcore · Unlocked with hardcore")
+            else:
+                text = "Unlocked" if state.unlocked else "Locked" if state.unlocked is False else _UNAVAILABLE
+                chip.setText(f"{mode_name} · {text} · {date_text(state.date)}")
             set_tone(chip, "gold" if state.unlocked else "")
-        self.game_info.setText(f"{self.local.game.title} · {points_text(row.points)}\n"
-                               f"{name} · {date_text(mode.date)}")
+        details_line = ("Softcore · Unlocked with hardcore"
+                        if not self.hardcore and soft_via_hardcore
+                        else f"{name} · {date_text(mode.date)}")
+        self.game_info.setText(f"{self.local.game.title} · {points_text(row.points)}\n{details_line}")
         self._load_art(self.badge, badge_request(row.badge, 96), "No badge", grey=not badge_unlocked)

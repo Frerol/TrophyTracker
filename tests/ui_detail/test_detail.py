@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from tests.support import FoundationTest, NOW
 from trophytracker.database import Database
-from trophytracker.domain import Achievement, Console, EmulatorConfig, Fingerprint, Game, Unlock
+from trophytracker.domain import Achievement, Console, EmulatorConfig, Fingerprint, Game, ModeUnlock, Unlock
 from trophytracker.errors import AuthenticationError, Cancelled, NotFoundError, RateLimitError, RequestError
 from trophytracker.jobs import Cancellation
 from trophytracker.launch import Launch
@@ -102,7 +102,8 @@ class DetailDataTests(DetailFixture):
                                            {"u": "Alice", "g": GAME})])
         first, same, soft = detail.achievements[0], detail.achievements[1], detail.achievements[34]
         self.assertLess(first.softcore.date, first.hardcore.date)
-        self.assertIsNone(same.softcore.date)
+        self.assertTrue(first.softcore.unlocked)
+        self.assertEqual(same.softcore, ModeUnlock(True, None))
         self.assertFalse(soft.hardcore.unlocked)
         self.assertTrue(soft.softcore.unlocked)
         self.assertIsNone(detail.achievements[-1].points)
@@ -159,8 +160,7 @@ class DetailDataTests(DetailFixture):
         Database(self.paths.database).initialize()
         saved = read_local(self.services, self.alice, GAME, Cancellation()).progress.achievements[0]
         self.assertEqual(saved.hardcore.date, NOW)
-        self.assertIsNone(saved.softcore.date)
-        self.assertIsNone(saved.softcore.unlocked)
+        self.assertEqual(saved.softcore, ModeUnlock(True, None))
         self.assertEqual(self.app.accounts.get(self.alice).username, "Alice")
 
     def test_successful_empty_set_is_cached(self) -> None:
@@ -262,8 +262,9 @@ class DetailWindowTests(DetailFixture):
         self.assertEqual(page.table.rowCount(), 42)
         page.mode.setCurrentIndex(1)
         page.filter.setCurrentIndex(1)
-        self.assertEqual(page.table.rowCount(), 1)
-        page.table.setCurrentCell(0, 0)
+        self.assertEqual(page.table.rowCount(), 35)
+        no_pause = next(index for index, row in enumerate(page._rows) if row.id == 35)
+        page.table.setCurrentCell(no_pause, 0)
         with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
             page.ra.click()
         self.assertEqual(open_url.call_args.args[0].toString(), f"https://retroachievements.org/game/{GAME}")
@@ -276,6 +277,37 @@ class DetailWindowTests(DetailFixture):
         with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
             achievement.ra.click()
         self.assertEqual(open_url.call_args.args[0].toString(), "https://retroachievements.org/achievement/35")
+
+    def test_hardcore_unlock_reads_naturally_in_softcore_detail(self) -> None:
+        """PLAN-GAME-2, PLAN-GAME-4, PLAN-ACH-2, PLAN-ACH-4."""
+        page = self.open_game()
+        self.assertEqual(page.table.item(0, 3).text(), "Unlocked in hardcore")
+        page.table.selectRow(0)
+        page.view.click()
+        hardcore = self.window._active_page()
+        self.wait(lambda: hardcore.title.text() == "Achievement 01")
+        self.assertEqual(hardcore.pill.text(), "Unlocked in hardcore")
+        self.assertEqual(hardcore.soft_state.text(), "Softcore · Unlocked with hardcore")
+        self.assertIn("Hardcore · Unlocked · 2026-12-22", hardcore.hard_state.text())
+        self.window.back()
+        self.wait(lambda: self.window._active_page() is page)
+
+        page.mode.setCurrentIndex(1)
+        self.assertIn("34/42 achievements", page.metrics.text())
+        self.assertIn("390/500 points", page.metrics.text())
+        self.assertEqual(page._rows[0].id, 1)
+        self.assertEqual(page.table.item(0, 3).text(), "Unlocked with hardcore")
+        page.table.selectRow(0)
+        page.view.click()
+        softcore = self.window._active_page()
+        self.wait(lambda: softcore.title.text() == "Achievement 01")
+        self.assertEqual(softcore.pill.text(), "Unlocked with hardcore")
+        self.assertEqual(softcore.soft_state.text(), "Softcore · Unlocked with hardcore")
+        self.assertIn("Hardcore · Unlocked · 2026-12-22", softcore.hard_state.text())
+        self.assertNotIn("Unavailable", softcore.soft_state.text())
+        self.assertNotIn("No unlock date", softcore.soft_state.text())
+        self.assertEqual(softcore.game_info.text().splitlines()[1], "Softcore · Unlocked with hardcore")
+        self.assertIn("Unlocked for Alice", softcore.account_progress.text())
 
     def test_cold_offline_and_authentication_feedback(self) -> None:
         """PLAN-GAME-5, PLAN-GAME-6."""

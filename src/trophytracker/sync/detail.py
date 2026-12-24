@@ -12,6 +12,14 @@ def detail_due(detail: GameDetail, now: datetime) -> bool:
             or now - detail.checked_at >= timedelta(minutes=10))
 
 
+def _earlier(candidate: datetime | None, hardcore: datetime | None) -> datetime | None:
+    if candidate is None or hardcore is None:
+        return None
+    if (candidate.utcoffset() is None) != (hardcore.utcoffset() is None):
+        return None
+    return candidate if candidate < hardcore else None
+
+
 def decode_detail(value: object, game_id: int, checked_at: datetime,
                   token: Cancellation) -> GameDetail:
     response = object_response(value, "Game progress")
@@ -36,9 +44,10 @@ def decode_detail(value: object, game_id: int, checked_at: datetime,
         earned = api_time(row.get("DateEarned"))
         hardcore = api_time(row.get("DateEarnedHardcore"))
         hard_state = row.get("DateEarnedHardcore") not in (None, "")
-        # The general date can be populated by the hardcore unlock itself.
-        if hard_state and (hardcore is None or earned is None or earned >= hardcore):
-            soft = ModeUnlock()
+        # A hardcore unlock also unlocks the achievement in softcore. The general
+        # date is a separate softcore unlock date only when it predates hardcore.
+        if hard_state:
+            soft = ModeUnlock(True, _earlier(earned, hardcore))
         elif earned is not None:
             soft = ModeUnlock(True, earned)
         else:

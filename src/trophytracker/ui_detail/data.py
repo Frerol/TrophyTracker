@@ -1,10 +1,19 @@
 """Local detail presentation data, assembled on a worker."""
 from dataclasses import dataclass
+from datetime import datetime
 
 from ..domain import DetailAchievement, EmulatorConfig, Game, GameDetail, ModeUnlock, RomCopy
 from ..errors import NotFoundError
 from ..jobs import Cancellation
 from ..ui_shell.ports import Services
+
+
+def _earlier(candidate: datetime | None, hardcore: datetime | None) -> datetime | None:
+    if candidate is None or hardcore is None:
+        return None
+    if (candidate.utcoffset() is None) != (hardcore.utcoffset() is None):
+        return None
+    return candidate if candidate < hardcore else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,8 +48,10 @@ def read_local(services: Services, account_id: int | None, game_id: int,
                 soft = ModeUnlock()
                 if unlock:
                     if unlock.hardcore or unlock.hardcore_at:
-                        hard = ModeUnlock(True, unlock.hardcore_at or unlock.earned_at)
-                    if unlock.softcore_at or not unlock.hardcore:
+                        hard_date = unlock.hardcore_at or unlock.earned_at
+                        hard = ModeUnlock(True, hard_date)
+                        soft = ModeUnlock(True, _earlier(unlock.softcore_at, hard_date))
+                    else:
                         soft = ModeUnlock(True, unlock.softcore_at or unlock.earned_at)
                 achievements.append(DetailAchievement(
                     definition.id, definition.title or None, definition.description or None,
