@@ -17,6 +17,7 @@ from ..foundation import Foundation
 from ..jobs import Cancellation
 from ..roms import rom_title
 from .arguments import launch_arguments
+from .cores import CoreDiscoveryResult, discover_cores as discover_installed_cores
 from .discovery import discover as discover_emulators
 from .known import OFFLINE_CONSOLE_NAMES, offline_console_name
 from .models import (
@@ -94,6 +95,20 @@ class Launch:
         return discover_emulators(
             console_id, token, root=root, publish=publish,
             environment=os.environ, home=Path.home(), platform=sys.platform,
+        )
+
+    def discover_cores(
+        self,
+        console_id: int,
+        executable: Path,
+        token: Cancellation,
+        *,
+        flatpak_id: str | None = None,
+    ) -> CoreDiscoveryResult:
+        """Read installed RetroArch cores for a console on a worker thread."""
+        return discover_installed_cores(
+            console_id, executable, token, flatpak_id=flatpak_id,
+            home=Path.home(), platform=sys.platform, environment=os.environ,
         )
 
     def configurable_consoles(self) -> tuple[Console, ...]:

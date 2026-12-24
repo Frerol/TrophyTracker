@@ -76,3 +76,10 @@
   softcore state read as softcore unlocked without a schema migration. Mode
   totals stay unavailable only when a row's mode state cannot be established.
   [RetroAchievements User Game Progress API](https://api-docs.retroachievements.org/v1/get-game-info-and-user-progress)
+- RetroArch core discovery maps RetroAchievements console IDs to Libretro
+  `database` names and suggests only cores with a readable `.info` file. When
+  several installed cores match and the Core field is empty, only widely
+  accepted defaults are preselected: Snes9x for Super Nintendo/Super Famicom,
+  mGBA for Game Boy Advance, and Genesis Plus GX for Mega Drive/Genesis. A
+  single match is always preselected; other multiple matches are left to the
+  user.
