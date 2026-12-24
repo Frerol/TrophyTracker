@@ -50,3 +50,27 @@ softcore date is shown only when the general date is earlier than the hardcore
 date; otherwise the softcore text says it was unlocked with hardcore, without
 a separate date. Observed with a real account on 2026-12-23: every hardcore
 unlock was stored with an unavailable softcore state.
+
+## GUI-SET-4 and LIB-44: installed RetroArch cores are offered
+
+Added on 2026-12-23 after the project owner had to locate a core by hand.
+
+- When the selected executable is RetroArch, native or Flatpak, the Core field
+  offers the cores installed for that RetroArch that serve the selected
+  console. Typing, pasting and browsing for any other path keep working.
+- Locate cores with `libretro_directory` and `libretro_info_path` in that
+  RetroArch's `retroarch.cfg`, expanding `~`. Otherwise use the usual folders:
+  `~/.var/app/org.libretro.RetroArch/config/retroarch/{cores,info}` for
+  Flatpak, `~/.config/retroarch/{cores,info}` for native Linux, and `cores` and
+  `info` beside `retroarch.exe` on Windows. EmuDeck on Linux uses the Flatpak
+  folders. Reading is offline and read-only.
+- Match a core to a console with its `.info` file: `database` holds
+  `|`-separated names such as `Nintendo - Super Nintendo Entertainment System`.
+  Show `corename`. A core without a readable `.info` file is not suggested, and
+  the interface says that Browse can still select it.
+- When the Core field is empty, preselect the only match, or a well-known
+  default if several match: Snes9x for SNES/Super Famicom. Never replace a
+  saved or typed core. With several matches and no default, ask the user.
+- Browse for a core opens in that cores folder when it exists.
+- If no core matches, say so and point to RetroArch's own core downloader.
+  TrophyTracker does not download cores.
