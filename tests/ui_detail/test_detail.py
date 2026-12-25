@@ -523,7 +523,7 @@ class DetailWindowTests(DetailFixture):
         from trophytracker.ui_catalog import create_explorer
         from trophytracker.ui_home import create_home
         from trophytracker.ui_home.home import _HomeData
-        from trophytracker.ui_shell.components import Button
+        from trophytracker.ui_shell.components import TitleLink
         shell = Mock()
         shell.display.return_value = self.window.display()
         self.rom()
@@ -537,7 +537,8 @@ class DetailWindowTests(DetailFixture):
         QTest.mouseClick(row, Qt.MouseButton.LeftButton)
         shell.open_game.assert_called_once_with(GameRoute(GAME))
         shell.open_game.reset_mock()
-        details = next(button for button in row.findChildren(Button)
+        details = next(button for button in row.findChildren(TitleLink)
                        if button.accessibleName() == f"View achievements for {entries[0].title}")
-        QTest.keyClick(details, Qt.Key.Key_Return)
+        self.assertEqual(details.focusPolicy(), Qt.FocusPolicy.StrongFocus)
+        QTest.keyClick(details, Qt.Key.Key_Space)
         shell.open_game.assert_called_once_with(GameRoute(GAME))

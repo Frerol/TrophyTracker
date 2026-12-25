@@ -1,10 +1,11 @@
 """Synchronization actions and their inline, account-scoped job feedback."""
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QMessageBox, QVBoxLayout, QWidget
 
 from ..diagnostics import redactor
 from ..domain import Account
@@ -14,6 +15,7 @@ from ..sync import SyncSummary
 from .components import Button, Message, Panel, label, progress_bar, wrapped
 from .ports import Display, Services, ShellPort
 from .theme import CARD_GAP
+from .times import exact_time, relative_time
 
 _PROFILE = "Sync Profile"
 _COMBINED = "Sync Catalog and Profile"
@@ -44,7 +46,7 @@ class SyncSettings(QWidget):
         status_layout.setContentsMargins(18, 16, 18, 16)
         status_layout.setSpacing(10)
         status_layout.addWidget(label("Status", "heading"))
-        status_layout.addWidget(label("Last profile sync", "caption"))
+        status_layout.addWidget(label("Last profile sync"))
         self.last_sync = label("—", "stat")
         status_layout.addWidget(self.last_sync)
         self.result = wrapped("")
@@ -72,6 +74,7 @@ class SyncSettings(QWidget):
         column.setSpacing(12)
         column.addWidget(label("Sync actions", "heading"))
         self.buttons = []
+        self._action_rows = []
         for name, description, action in (
             (_PROFILE, "Refresh points, completion progress and awards.",
              lambda: self._start(_PROFILE, self._sync.profile)),
@@ -81,21 +84,30 @@ class SyncSettings(QWidget):
              lambda: self._start(_MEDIANS, self._sync.medians)),
             (_HASHES, "Fetch hashes and recheck previously unmatched ROMs.", self._hashes),
         ):
-            row = QHBoxLayout()
-            row.setSpacing(12)
+            row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+            row.setSpacing(14)
+            self._action_rows.append(row)
             button = Button(name, variant="primary" if name == _PROFILE else "secondary")
             button.clicked.connect(action)
             self.buttons.append(button)
             row.addWidget(button)
             row.addWidget(wrapped(description), 1)
             column.addLayout(row)
+        width = max(button.sizeHint().width() for button in self.buttons)
+        for button in self.buttons:
+            button.setFixedWidth(max(220, width))
         self._pair.addWidget(actions, 1, Qt.AlignmentFlag.AlignTop)
         self.refresh()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        self._pair.setDirection(QBoxLayout.Direction.LeftToRight if event.size().width() >= 710
-                                else QBoxLayout.Direction.TopToBottom)
+        wide = event.size().width() >= 710
+        across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
+        self._pair.setDirection(across if wide else down)
+        card = (event.size().width() - CARD_GAP) // 2 if wide else event.size().width()
+        for row in self._action_rows:
+            row.setDirection(across if card >= 430 else down)
+            row.setSpacing(14 if card >= 430 else 6)
 
     def set_display(self, display: Display) -> None:
         if not display.matches(self._display):
@@ -126,8 +138,13 @@ class SyncSettings(QWidget):
     def refresh(self) -> None:
         account = self._display.account
         timestamp = account.last_sync if account else None
-        self.last_sync.setText(timestamp.astimezone().strftime("%Y-%m-%d %H:%M")
-                               if timestamp else "Never synced" if account else "No account selected")
+        if timestamp is None:
+            self.last_sync.setText("Never synced" if account else "No account selected")
+        else:
+            self.last_sync.setText(relative_time(timestamp, datetime.now(UTC)).capitalize())
+        exact = exact_time(timestamp) if timestamp else ""
+        self.last_sync.setToolTip(exact)
+        self.last_sync.setAccessibleDescription(exact)
         self._show_availability(self._jobs.active())
 
     def _show_availability(self, active: JobSnapshot | None) -> None:

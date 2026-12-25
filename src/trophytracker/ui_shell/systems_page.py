@@ -200,17 +200,19 @@ class SystemsPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
         heading = QHBoxLayout()
-        heading.setSpacing(9)
+        heading.setSpacing(12)
         heading.addWidget(console_tile(console.id, console.name), alignment=Qt.AlignmentFlag.AlignTop)
         identity = QVBoxLayout()
-        identity.setSpacing(3)
+        identity.setSpacing(2)
+        identity.addStretch()
         identity.addWidget(wrapped(console.name, "heading"))
         identity.addWidget(self._emulator_line(system.emulator, core) if system.emulator
                            else label("No emulator configured"))
         extensions = tuple(f".{suffix}" for suffix, console_id in SINGLE.items()
                            if console.id == console_id and suffix != "zip")
         if extensions:
-            identity.addWidget(wrapped("Extensions: " + " ".join(sorted(extensions)[:3]), "caption"))
+            identity.addWidget(wrapped("Extensions: " + " ".join(sorted(extensions)[:3])))
+        identity.addStretch()
         heading.addLayout(identity, 1)
         edit = Button("Edit", variant="pill")
         edit.setAccessibleName(f"Edit {console.name}")
@@ -227,19 +229,13 @@ class SystemsPage(QWidget):
             menu.addAction("Refresh Game List", lambda: self._fetch_catalog(console.id, if_stale=False))
         if system.emulator:
             menu.addAction("Remove emulator", lambda: self._remove(system))
-        for folder in system.folders:
-            short = more.fontMetrics().elidedText(display_path(folder.path, home), Qt.TextElideMode.ElideMiddle, 280)
-            action = menu.addAction(f"Remove {short}")
-            action.setToolTip(str(folder.path))
-            action.triggered.connect(lambda _, item=folder: self._remove(system, item))
-        menu.setToolTipsVisible(True)
         more.setMenu(menu)
         more.setVisible(bool(menu.actions()))
         layout.addLayout(heading)
 
-        layout.addWidget(label("ROM folders", "caption"))
+        layout.addWidget(label("ROM folders"))
         for folder in system.folders:
-            layout.addWidget(self._folder_line(folder, home, counts))
+            layout.addWidget(self._folder_line(folder, home, counts, system))
         if self._display.account:
             if not system.folders:
                 layout.addWidget(label("No ROM folder configured"))
@@ -262,7 +258,7 @@ class SystemsPage(QWidget):
 
     @staticmethod
     def _emulator_line(config: EmulatorConfig, core: str | None) -> QWidget:
-        description = emulator_display_name(config.executable, config.flatpak_id)
+        description = "Emulator: " + emulator_display_name(config.executable, config.flatpak_id)
         if core:
             description += f" · {core}"
         if config.flatpak_id:
@@ -278,7 +274,8 @@ class SystemsPage(QWidget):
         line.setAccessibleDescription("\n".join(paths))
         return line
 
-    def _folder_line(self, folder: RomFolder, home: Path | None, counts: dict[Path, int]) -> QWidget:
+    def _folder_line(self, folder: RomFolder, home: Path | None, counts: dict[Path, int],
+                     system: SystemConfiguration | None = None) -> QWidget:
         row = QWidget()
         layout = QVBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -292,13 +289,21 @@ class SystemsPage(QWidget):
         path.setAccessibleName(str(folder.path))
         details.addWidget(path)
         count = counts.get(folder.path)
-        if count is not None:
+        if count == 0:
+            details.addWidget(label("No ROMs indexed yet", "amber"))
+        elif count is not None:
             details.addWidget(label(f"{count:,} indexed ROM{'s' if count != 1 else ''}"))
         line.addLayout(details, 1)
         scan = Button("Scan", variant="pill")
         scan.setAccessibleName(f"Scan ROM folder {folder.path}")
         scan.clicked.connect(lambda: self._shell.scan_rom_folders((folder.id,), self._display))
         line.addWidget(scan)
+        if system is not None:
+            remove = Button("Remove", variant="pill")
+            remove.setAccessibleName(f"Remove ROM folder {folder.path}")
+            remove.setToolTip("Remove this folder from the system. Files stay on disk.")
+            remove.clicked.connect(lambda: self._remove(system, folder))
+            line.addWidget(remove)
         layout.addLayout(line)
         return row
 

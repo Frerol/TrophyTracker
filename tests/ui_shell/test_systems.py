@@ -79,7 +79,7 @@ class SystemsGuiTests(LibraryGuiCase):
         self.assertGreater(self.systems.width(), 670)
         self.assertFalse(self.settings_page.username.isVisible())
         self.settings_page.tabs.setFocus()
-        for name, widget in (("Accounts", self.settings_page.accounts),
+        for name, widget in (("Accounts", self.settings_page.displayed),
                              ("Sync", self.settings_page.sync.buttons[0]),
                              ("Backup", self.settings_page.backup_status)):
             QTest.keyClick(self.settings_page.tabs, Qt.Key.Key_Right)
@@ -89,7 +89,7 @@ class SystemsGuiTests(LibraryGuiCase):
         self.assertFalse(self.settings_page.username.isVisible())
         self.settings_page.show_section("Systems")
         self.assertIn("Super Nintendo", [item.text() for item in visible_labels()])
-        self.assertIn("RetroArch · Snes9x", [item.text() for item in visible_labels()])
+        self.assertIn("Emulator: RetroArch · Snes9x", [item.text() for item in visible_labels()])
         self.assertIn("1 indexed ROM", [item.text() for item in visible_labels()])
         row = next(item for item in visible_labels() if item.toolTip() == str(local_path))
         self.assertEqual(row.text(), str(Path("~") / "snes"))
@@ -105,7 +105,7 @@ class SystemsGuiTests(LibraryGuiCase):
         self.assertFalse(any("legacy-any-console" in item.text() for item in visible_labels()))
 
     def test_console_icons_are_local_and_fallback_by_id(self) -> None:
-        """PLAN-LOOK-7: the four bundled consoles draw artwork and others draw initials."""
+        """PLAN-LOOK-7: bundled consoles draw artwork and others draw initials."""
         from trophytracker.paths import checkout_root
         from trophytracker.ui_shell.console_icons import console_tile, load_console_icons
 
@@ -115,9 +115,9 @@ class SystemsGuiTests(LibraryGuiCase):
             self.assertFalse(tile.pixmap().isNull())
             self.assertEqual(tile.focusPolicy(), Qt.FocusPolicy.NoFocus)
             self.assertFalse(tile.accessibleName())
-        fallback = console_tile(16, "GameCube")
+        fallback = console_tile(13, "Atari Lynx")
         self.assertTrue(fallback.pixmap().isNull())
-        self.assertEqual(fallback._tile_text, "GC")
+        self.assertEqual(fallback._tile_text, "LYNX")
 
     def test_combined_save_highlights_and_scans_only_on_request(self) -> None:
         """PLAN-SYS-2–4: one Save confirms both changes and offers a selected-root scan."""
@@ -328,6 +328,20 @@ class SystemsGuiTests(LibraryGuiCase):
         editor.save.click()
         self.poll(lambda: self.systems._editor is None)
         self.assertEqual(self.foundation.emulators.get(3).executable, emulator)
+
+    def test_editor_opens_at_its_content_height_with_keyboard_access(self) -> None:
+        """PLAN-LOOK-6: fields are reachable by Alt shortcuts and not squeezed on opening."""
+        self.window.resize(1240, 780)
+        self.show_systems()
+        editor = self.open_add(3)
+        QTest.qWait(20)
+        needed = editor.fields.layout().sizeHint().height()
+        self.assertGreaterEqual(editor._scroll.viewport().height(), min(needed, 400))
+        for key, field in ((Qt.Key.Key_G, editor.emulator.arguments), (Qt.Key.Key_O, editor.emulator.core),
+                           (Qt.Key.Key_E, editor.emulator.executable)):
+            QTest.keyClick(editor, key, Qt.KeyboardModifier.AltModifier)
+            self.assertIs(editor.focusWidget(), field)
+        editor.reject()
 
     def test_library_folder_offers_the_same_system_editor(self) -> None:
         """PLAN-SYS-4: accepting Library's offer opens the populated editor for that console."""

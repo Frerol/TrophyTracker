@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QProgressBar, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..diagnostics import redactor
 from ..domain import CatalogFilter, CatalogRow, Console, GameList, GameType
@@ -118,8 +118,9 @@ class Explorer(Page):
         self.count = label("0 of 0 games")
         self.count.setWordWrap(True)
         results = QWidget()
-        result_layout = FlowLayout(results)
-        result_layout.addWidget(self.count)
+        result_layout = QHBoxLayout(results)
+        result_layout.setContentsMargins(0, 0, 0, 0)
+        result_layout.addWidget(self.count, 1)
         self._fetch_missing = Button("Fetch Game Lists", compact=True)
         self._fetch_missing.clicked.connect(self._fetch_selected)
         self._fetch_missing.hide()

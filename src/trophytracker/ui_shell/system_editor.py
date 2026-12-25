@@ -2,9 +2,9 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QScrollArea,
+    QComboBox, QDialog, QHBoxLayout, QMessageBox, QScrollArea,
     QVBoxLayout, QWidget,
 )
 
@@ -13,7 +13,7 @@ from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation
 from ..roms import normalize_path
 from ..systems import read_systems, save_system, SystemsSnapshot
-from .components import Button, EditorDialog, ElidedLabel, label, wrapped
+from .components import Button, EditorDialog, ElidedLabel, field_label, label, wrapped
 from .emulator_settings import EmulatorFields
 from .folder_editor import FolderEditor
 from .path_text import display_path, path_label
@@ -41,15 +41,17 @@ class SystemEditor(EditorDialog):
         self._save_token: Cancellation | None = None
         self._saving = False
         self._closed = False
+        self._fitted = False
         self._folder_editor: FolderEditor | None = None
 
         title = "Edit system" if console_id is not None else "Add system"
         self.setWindowTitle(title)
         self.setAccessibleName(title)
-        self.resize(560, min(550, parent.window().height() - 46,
-                             parent.screen().availableGeometry().height() - 48))
+        self._maximum_height = min(690, parent.window().height() - 46,
+                                   parent.screen().availableGeometry().height() - 48)
+        self.resize(560, self._maximum_height)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 22)
+        layout.setContentsMargins(24, 22, 24, 24)
         layout.setSpacing(8)
         layout.addWidget(label(title, "dialogTitle"))
         layout.addWidget(wrapped("Choose a console and configure its emulator, ROM folders, or both."))
@@ -60,6 +62,7 @@ class SystemEditor(EditorDialog):
         scroll.setAccessibleName("System configuration")
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         layout.addWidget(scroll, 1)
+        self._scroll = scroll
         scroll.viewport().setProperty("role", "editorPage")
         self.fields = QWidget()
         self.fields.setProperty("role", "editorPage")
@@ -67,15 +70,12 @@ class SystemEditor(EditorDialog):
         form = QVBoxLayout(self.fields)
         form.setContentsMargins(0, 0, 4, 0)
         form.setSpacing(7)
-        console_label = QLabel("&Console")
-        console_label.setProperty("role", "secondary")
-        form.addWidget(console_label)
         self.console = QComboBox()
         self.console.setAccessibleName("Console")
         self.console.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.console.setMinimumContentsLength(16)
         self.console.setMaxVisibleItems(12)
-        console_label.setBuddy(self.console)
+        form.addWidget(field_label("Console", self.console, "C"))
         form.addWidget(self.console)
 
         self.emulator = EmulatorFields(services, shell, self._display, self.console)
@@ -182,6 +182,20 @@ class SystemEditor(EditorDialog):
 
         self._load_token = self._shell.submit(work, loaded, self._failed, display=self._display)
 
+    def _fit_height(self) -> None:
+        """Open at the height of the content, then only grow when a console needs more."""
+        if self._closed:
+            return
+        self.layout().activate()
+        self.fields.layout().activate()
+        chrome = self.height() - self._scroll.height()
+        form = self.fields.layout()
+        needed = max(form.sizeHint().height(), form.totalHeightForWidth(self._scroll.viewport().width()))
+        wanted = chrome + needed + 8
+        least = self.height() if self._fitted else self.minimumSizeHint().height()
+        self._fitted = True
+        self.resize(self.width(), min(self._maximum_height, max(least, wanted)))
+
     def _show_status(self, message: str) -> None:
         self.status.setText(message)
         self.status.setVisible(bool(message))
@@ -199,6 +213,7 @@ class SystemEditor(EditorDialog):
         self._show_status("")
         self._show_folders()
         self._suggest_folder()
+        QTimer.singleShot(0, self, self._fit_height)
 
     def _show_folders(self) -> None:
         while self.folder_rows.count():

@@ -22,14 +22,15 @@ from ..jobs import JobSnapshot
 from ..launch import MissingEmulatorError, MissingRomError
 from ..ui_shell.components import (
     Button, ElidedLabel, IconTile, Message, MetricCard, Panel, label,
-    progress_bar, search_field, status_pill, wrapped,
+    TitleLink, progress_bar, search_field, status_pill, wrapped,
 )
 from ..ui_shell.console_icons import console_tile
 from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import CARD_GAP, PAGE_MARGINS
 from .awards import AwardsPage
 from .live import ActivityPanel, NowPlayingPanel
-from .widgets import as_utc, counted, pixmap, scroll_area
+from ..ui_shell.times import as_utc, relative_time
+from .widgets import counted, pixmap, scroll_area
 
 if TYPE_CHECKING:
     from ..ui_catalog import Explorer
@@ -65,17 +66,27 @@ def _copy_time(copy: RomCopy) -> float:
     return as_utc(copy.last_launch).timestamp() if copy.last_launch else float("-inf")
 
 
+_CONTINUE_PREVIEW = 5
+
+
+def _award_style(award: Award) -> tuple[str, str]:
+    """Colour an award by the kind the service reports, and name that kind."""
+    if award.event:
+        return "badgeTurquoise", "Event"
+    kind = (award.kind or "").casefold()
+    if "mastery" in kind:
+        return "badgeGold", "Mastery"
+    if "beaten" in kind:
+        return "badgeSilver", "Game beaten"
+    return "badgeBronze", award.kind or "Site award"
+
+
 def _freshness(timestamp: datetime | None, now: datetime) -> str:
     if timestamp is None:
         return "Never synced"
-    seconds = (now - as_utc(timestamp)).total_seconds()
-    if seconds < 60:
-        return "Last synced just now"
-    if seconds < 3600:
-        return f"Last synced {int(seconds // 60)} min ago"
-    if seconds < 86400:
-        return f"Last synced {int(seconds // 3600)} h ago"
-    return f"Last synced on {timestamp.date().isoformat()}"
+    if (as_utc(now) - as_utc(timestamp)).total_seconds() >= 86400:
+        return f"Last synced on {as_utc(timestamp):%Y-%m-%d}"
+    return f"Last synced {relative_time(timestamp, now)}"
 
 
 class HomePage(Page):
@@ -98,11 +109,12 @@ class HomePage(Page):
         self._art_inflight = 0
         self._playing = set()
         self._rows_key = None
+        self._show_every_game = False
 
         self.setProperty("role", "page")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*PAGE_MARGINS)
-        layout.setSpacing(CARD_GAP - 2)
+        layout.setSpacing(CARD_GAP)
         header = QHBoxLayout()
         title = QVBoxLayout()
         title.setSpacing(0)
@@ -167,7 +179,7 @@ class HomePage(Page):
         self._featured.addWidget(self._now, 52)
         awards = Panel()
         award_column = QVBoxLayout(awards)
-        award_column.setContentsMargins(18, 14, 18, 14)
+        award_column.setContentsMargins(16, 14, 16, 14)
         award_column.setSpacing(8)
         award_header = QHBoxLayout()
         award_header.addWidget(wrapped("Badges and event awards", "heading"), 1)
@@ -190,23 +202,21 @@ class HomePage(Page):
         self._pair = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._pair.setSpacing(CARD_GAP)
         self._continuing = Panel()
-        self._continuing.setFixedHeight(278)
         column = QVBoxLayout(self._continuing)
-        column.setContentsMargins(18, 14, 16, 10)
-        column.setSpacing(8)
+        column.setContentsMargins(16, 14, 16, 14)
+        column.setSpacing(12)
         column.addWidget(label("Continue Playing", "heading"))
-        self._continue_body = QWidget()
-        self._continue_rows = QVBoxLayout(self._continue_body)
-        self._continue_rows.setContentsMargins(0, 0, 0, 0)
-        self._continue_rows.setSpacing(2)
-        self._continue = scroll_area(self._continue_body)
-        self._continue.setAccessibleName("Continue Playing")
-        self._continue.verticalScrollBar().valueChanged.connect(self._load_visible_art)
-        column.addWidget(self._continue, 1)
+        self._continue_rows = QVBoxLayout()
+        self._continue_rows.setSpacing(10)
+        column.addLayout(self._continue_rows)
+        self._all_games = Button("", variant="quiet", compact=True)
+        self._all_games.setProperty("role", "textAction")
+        self._all_games.clicked.connect(self._toggle_games)
+        column.addWidget(self._all_games, alignment=Qt.AlignmentFlag.AlignLeft)
+        column.addStretch()
         self._activity = ActivityPanel(services, shell, self._queue_art)
-        self._activity.scrolled.connect(self._load_visible_art)
-        self._pair.addWidget(self._continuing, 65)
-        self._pair.addWidget(self._activity, 35)
+        self._pair.addWidget(self._continuing, 66)
+        self._pair.addWidget(self._activity, 34)
         dashboard.addLayout(self._pair)
         dashboard.addStretch()
         self._dashboard = scroll_area(content)
@@ -229,11 +239,7 @@ class HomePage(Page):
         direction = QBoxLayout.Direction.LeftToRight if width >= 710 else QBoxLayout.Direction.TopToBottom
         self._pair.setDirection(direction)
         self._featured.setDirection(direction)
-        compact = event.size().height() < 740
-        self.layout().setContentsMargins(*PAGE_MARGINS[:3], 14 if compact else PAGE_MARGINS[3])
-        rows_height = 252 if compact else 278
-        self._continuing.setFixedHeight(rows_height)
-        self._activity.setFixedHeight(rows_height)
+        self._fit_awards()
 
     def set_display(self, display: Display) -> None:
         if display == self._display:
@@ -243,6 +249,7 @@ class HomePage(Page):
         self._opportunistic = False
         self._data = None
         self._rows_key = None
+        self._show_every_game = False
         self._sync_error = ""
         self._sync_error_title = ""
         self._manual_job = self._automatic_job = None
@@ -476,10 +483,14 @@ class HomePage(Page):
     def _render_home(self) -> None:
         data = self._data
         profile = data.profile if data else None
-        values = (profile.points, profile.true_points, profile.games_beaten, profile.games_mastered) if profile else (None,) * 4
-        for metric, value in zip(self._metrics, values):
-            metric.set_value(value)
-        self._metrics[-1].setToolTip(f"Average completion: {profile.average:.1f}%" if profile else "")
+        if profile:
+            for metric, value, note in zip(self._metrics, (
+                profile.points, profile.true_points, profile.games_beaten, profile.games_mastered,
+            ), ("Hardcore", "Weighted by rarity", "", f"{profile.average:.1f}% average completion")):
+                metric.set_value(value, note)
+        else:
+            for metric in self._metrics:
+                metric.set_value(None)
         self._award_summary.setText(
             f"{counted(data.badges, 'badge')} · {counted(data.awards, 'event award')}"
             if data and (data.badges or data.awards) else "Sync the profile to load awards.")
@@ -489,8 +500,6 @@ class HomePage(Page):
         if key is not None and key == self._rows_key:
             return
         self._rows_key = key
-        scrollbar = self._continue.verticalScrollBar()
-        position = scrollbar.value()
         while self._continue_rows.count():
             widget = self._continue_rows.takeAt(0).widget()
             if widget is not None:
@@ -498,23 +507,36 @@ class HomePage(Page):
                 widget.setParent(None)
                 widget.deleteLater()
         if data and data.entries:
-            for entry in data.entries:
+            shown = data.entries if self._show_every_game else data.entries[:_CONTINUE_PREVIEW]
+            for entry in shown:
                 self._continue_rows.addWidget(self._continue_row(entry, data))
         else:
-            message = "Loading your library…" if data is None else "Play a game from Library to see it here."
             if self._display.account is None:
-                message = "Choose an account in the sidebar to see your library."
-            if data is not None and self._display.account:
-                empty = Message("No games to continue", message, icon="▱", inset=True)
-                open_library = Button("Open Library", variant="quiet", compact=True)
-                open_library.clicked.connect(lambda: self._shell.navigate("library"))
-                empty.add_action(open_library)
+                empty = Message("No account selected", "Choose or add an account to see your library.",
+                                icon="?", inset=True)
+                action = Button("Open Accounts", variant="quiet", compact=True)
+                action.clicked.connect(lambda: self._shell.manage_accounts())
+                empty.add_action(action)
                 self._continue_rows.addWidget(empty)
+            elif data is None:
+                self._continue_rows.addWidget(wrapped("Loading your library…"))
             else:
-                self._continue_rows.addWidget(wrapped(message))
-        self._continue_rows.addStretch()
-        self._continue_rows.activate()
-        scrollbar.setValue(position)
+                empty = Message("No games to continue", "Play a game from Library to see it here.",
+                                icon="▱", inset=True)
+                action = Button("Open Library", variant="quiet", compact=True)
+                action.clicked.connect(lambda: self._shell.navigate("library"))
+                empty.add_action(action)
+                self._continue_rows.addWidget(empty)
+        total = len(data.entries) if data else 0
+        self._all_games.setText("Show less" if self._show_every_game else f"Show all ({total})")
+        self._all_games.setAccessibleName("Show fewer games to continue" if self._show_every_game
+                                          else f"Show all {total} games to continue")
+        self._all_games.setVisible(total > _CONTINUE_PREVIEW)
+
+    def _toggle_games(self) -> None:
+        self._show_every_game = not self._show_every_game
+        self._rows_key = None
+        self._render_home()
 
     def _render_awards(self, awards: tuple[Award, ...]) -> None:
         if awards == self._shown_awards:
@@ -526,23 +548,35 @@ class HomePage(Page):
             widget.deleteLater()
         for award in awards:
             item = QWidget()
-            item.setAccessibleName(award.name)
+            tone, kind = _award_style(award)
+            item.setAccessibleName(f"{award.name}, {kind}")
             column = QVBoxLayout(item)
             column.setContentsMargins(0, 1, 0, 0)
             column.setSpacing(5)
-            badge = IconTile("★", 52, tone="gold")
+            badge = IconTile("★", 52, tone=tone)
             column.addWidget(badge, alignment=Qt.AlignmentFlag.AlignHCenter)
             if award.icon:
                 self._queue_art(badge, ArtRequest("award", 48, fragment=award.icon))
-            name = wrapped(award.name, "caption")
+            name = wrapped(award.name, "awardName")
             name.setToolTip(award.name)
             name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             column.addWidget(name)
+            caption = wrapped(kind, "caption")
+            caption.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            column.addWidget(caption)
+            column.addStretch()
             self._award_tiles.addWidget(item, 1)
+        self._fit_awards()
 
     def _set_unread(self, unread: int) -> None:
         self._unread.setText(counted(unread, "unread event"))
         self._unread.setVisible(bool(unread))
+
+    def _fit_awards(self) -> None:
+        """Three tiles fit beside Now Playing in the narrowest side-by-side layout."""
+        narrow = self._featured.direction() == QBoxLayout.Direction.LeftToRight and self.width() < 860
+        for index in range(3, self._award_tiles.count()):
+            self._award_tiles.itemAt(index).widget().setVisible(not narrow)
 
     def _open_awards(self) -> None:
         page = AwardsPage(self._services, self._shell)
@@ -562,8 +596,8 @@ class HomePage(Page):
         row = _ContinueGameRow(self._shell, route) if route else QWidget()
         row.setProperty("role", "playingRow")
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 2, 2, 2)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
         cover = console_tile(entry.console_id, console, 44)
         cover.setToolTip(console)
         layout.addWidget(cover)
@@ -572,11 +606,15 @@ class HomePage(Page):
         self._queue_art(cover, request)
         details = QVBoxLayout()
         details.setSpacing(1)
-        details.addWidget(ElidedLabel(entry.title, "strong"))
-        metadata = QHBoxLayout()
-        metadata.setSpacing(8)
-        metadata.addWidget(ElidedLabel(console, "secondary"), 1)
-        details.addLayout(metadata)
+        if route:
+            title = TitleLink(entry.title)
+            title.setAccessibleName(f"View achievements for {entry.title}")
+            title.clicked.connect(lambda: self._shell.open_game(route))
+            details.addWidget(title)
+        else:
+            details.addWidget(ElidedLabel(entry.title, "strong"))
+        details.addWidget(ElidedLabel(console, "secondary"))
+        count = None
         progress = entry.completion
         if progress:
             known = progress.unlocked is not None and progress.total is not None
@@ -586,12 +624,12 @@ class HomePage(Page):
                 number = f"{progress.unlocked}/{progress.total}"
             else:
                 number = f"{progress.percentage:.0f}%"
-            count = label(number, "caption")
+            count = label(number)
             count.setToolTip(summary)
             count.setAccessibleName(summary)
-            metadata.addWidget(count)
             bar = progress_bar(summary)
             bar.setValue(round(progress.percentage))
+            details.addSpacing(3)
             details.addWidget(bar)
         elif entry.game:
             summary = "Progress unavailable"
@@ -605,17 +643,16 @@ class HomePage(Page):
             details.addWidget(wrapped(reason))
         row.setAccessibleName(" · ".join(filter(None, (entry.title, console, summary, reason))))
         layout.addLayout(details, 1)
-        play = Button("Play", variant="pill")
+        if count is not None:
+            count.setMinimumWidth(44)
+            count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            layout.addWidget(count)
+        play = Button("Play", variant="primary", compact=True)
         play.setAccessibleName(f"Play {entry.title}")
         play.setEnabled(configured)
         play.clicked.connect(lambda: self._play(entry, play))
         layout.addWidget(play)
-        if route:
-            view = Button("Details", variant="quiet", compact=True)
-            view.setAccessibleName(f"View achievements for {entry.title}")
-            view.clicked.connect(lambda: self._shell.open_game(route))
-            layout.addWidget(view)
-        else:
+        if not route:
             more = Button("…", compact=True)
             more.setAccessibleName(f"More actions for {entry.title}")
             menu = QMenu(more)

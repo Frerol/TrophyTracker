@@ -130,7 +130,7 @@ class ShellTests(unittest.TestCase):
 
     def settings_ready(self):
         self.window.navigate("settings")
-        self.poll(lambda: self.settings.accounts.count() == len(self.accounts.all()))
+        self.poll(lambda: len(self.settings.saved_accounts) == len(self.accounts.all()))
         self.settings.show_section("Accounts")
         self.poll(lambda: self.window._dispatcher.idle)
 
@@ -267,11 +267,13 @@ class ShellTests(unittest.TestCase):
     def test_settings_activation_stays_in_settings(self):
         """GUI-ACCT-4 errata, GUI-SET-1 and GUI-SET-3."""
         self.settings_ready()
-        self.settings.accounts.setCurrentRow(1)
-        self.settings.activate.click()
+        self.settings.account_actions["display", self.bob.id].click()
         self.poll(lambda: self.window.display().account.id == self.bob.id)
         self.assertEqual(self.window._destination, "settings")
-        self.poll(lambda: self.settings.accounts.item(1).text() == "Displayed · Bob")
+        self.poll(lambda: self.settings._displayed_name.toolTip() == "Bob"
+                  or self.settings._displayed_name.text() == "Bob")
+        self.assertNotIn(("display", self.bob.id), self.settings.account_actions)
+        self.assertIn(("display", self.alice.id), self.settings.account_actions)
 
     def test_save_account_keeps_display_and_clears_masked_fields(self):
         """GUI-SET-2, GUI-ACCT-6, DATA-29–31."""
@@ -284,7 +286,7 @@ class ShellTests(unittest.TestCase):
         self.settings.key.setText(" fake-charlie ")
         with patch.object(QMessageBox, "warning") as warning:
             self.settings.save_account.click()
-            self.poll(lambda: warning.called or self.settings.accounts.count() == 3)
+            self.poll(lambda: warning.called or len(self.settings.saved_accounts) == 3)
             self.assertFalse(warning.called, warning.call_args)
         self.assertEqual(self.accounts.active().id, self.alice.id)
         self.assertEqual(self.settings.username.text(), "")
@@ -305,7 +307,7 @@ class ShellTests(unittest.TestCase):
         self.settings.key.setText("fallback-secret-9876")
         with patch.object(QMessageBox, "warning") as warning:
             self.settings.save_account.click()
-            self.poll(lambda: self.settings.accounts.count() == 3)
+            self.poll(lambda: len(self.settings.saved_accounts) == 3)
             self.poll(lambda: not self.settings.fallback_notice.isHidden())
             self.assertFalse(warning.called, warning.call_args)
         message = self.settings.fallback_message.text()
@@ -338,20 +340,18 @@ class ShellTests(unittest.TestCase):
         self.settings.key.setText("fallback-dana-secret")
         with patch.object(QMessageBox, "warning") as warning:
             self.settings.save_account.click()
-            self.poll(lambda: self.settings.accounts.count() == 4)
+            self.poll(lambda: len(self.settings.saved_accounts) == 4)
             self.poll(lambda: not self.settings.fallback_notice.isHidden())
             self.assertFalse(warning.called, warning.call_args)
         self.assertIn("Dana", self.settings.fallback_message.text())
-        row = next(index for index in range(self.settings.accounts.count())
-                   if self.settings.accounts.item(index).text().startswith("Dana"))
-        self.settings.accounts.setCurrentRow(row)
+        dana = next(account for account in self.settings.saved_accounts if account.username == "Dana")
         with (
             patch.object(QMessageBox, "question",
                          return_value=QMessageBox.StandardButton.Yes) as confirm,
             patch.object(QMessageBox, "warning") as warning,
         ):
-            self.settings.remove.click()
-            self.poll(lambda: self.settings.accounts.count() == 3)
+            self.settings.account_actions["remove", dana.id].click()
+            self.poll(lambda: len(self.settings.saved_accounts) == 3)
             self.poll(lambda: self.settings.fallback_notice.isHidden())
             self.assertFalse(warning.called, warning.call_args)
         self.assertTrue(confirm.called)
@@ -404,11 +404,10 @@ class ShellTests(unittest.TestCase):
     def test_removal_counts_and_cancel_default(self):
         """GUI-SET-3, GUI-ACCT-6, DATA-35 errata."""
         self.settings_ready()
-        self.settings.accounts.setCurrentRow(0)
         with (patch.object(self.accounts, "removal_counts",
                            return_value={"list entries": 4, "installed ROMs": 12, "badges": 0}),
               patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as confirm):
-            self.settings.remove.click()
+            self.settings.account_actions["remove", self.alice.id].click()
             self.poll(lambda: confirm.called)
         message = confirm.call_args.args[2]
         self.assertIn("list entries: 4", message)
@@ -422,11 +421,10 @@ class ShellTests(unittest.TestCase):
     def test_remove_empty_account_clears_display(self):
         """GUI-SET-3, GUI-ACCT-6."""
         self.settings_ready()
-        self.settings.accounts.setCurrentRow(0)
         with (patch.object(QMessageBox, "question",
                            return_value=QMessageBox.StandardButton.Yes) as confirm,
               patch.object(QMessageBox, "warning") as warning):
-            self.settings.remove.click()
+            self.settings.account_actions["remove", self.alice.id].click()
             self.poll(lambda: warning.called or self.window.display().account is None)
             self.assertFalse(warning.called, warning.call_args)
         self.assertIn("no stored data yet", confirm.call_args.args[2])

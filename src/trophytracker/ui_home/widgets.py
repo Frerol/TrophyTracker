@@ -1,6 +1,4 @@
 """Small shared widgets for the Home and Awards views."""
-from datetime import UTC, datetime
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QLabel, QScrollArea, QWidget
@@ -28,10 +26,6 @@ def pixmap(image: ArtworkImage) -> QPixmap:
 
 def image_slot(size: int, fallback: str = "") -> QLabel:
     return IconTile(fallback, size)
-
-
-def as_utc(date: datetime) -> datetime:
-    return date.replace(tzinfo=UTC) if date.utcoffset() is None else date.astimezone(UTC)
 
 
 def counted(count: int, singular: str, plural: str | None = None) -> str:

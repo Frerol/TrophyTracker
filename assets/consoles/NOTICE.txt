@@ -3,4 +3,6 @@ Source: https://zxtune.com/system-icons
 License: GNU Lesser General Public License, version 3.0 (LGPL-3.0)
 https://www.gnu.org/licenses/lgpl-3.0.html
 
-The four SVG files are distributed as supplied in the TrophyTracker design.
+The Mega Drive, Super Nintendo, Game Boy Advance and PlayStation files are
+distributed as supplied in the TrophyTracker design. The other files were
+downloaded unmodified from the source above on 2026-12-25; some were renamed.

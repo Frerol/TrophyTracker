@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
         self._account_changed()
         self._show_root(refresh=True)
         self._shortcut("Alt+Left", self.back)
+        self._nav[self._destination].setFocus()
 
     def _make_sidebar(self) -> Panel:
         sidebar = Panel()
@@ -416,6 +417,9 @@ class MainWindow(QMainWindow):
         account = self._display.account
         self._avatar.setPixmap(avatar_pixmap(account.username if account else "",
                                             self._avatar.devicePixelRatioF(), image=image))
+        show = getattr(self._pages["settings"], "set_avatar", None)
+        if show is not None:
+            show(image)
 
     def _load_avatar(self) -> None:
         account = self._display.account
@@ -427,7 +431,7 @@ class MainWindow(QMainWindow):
             self._avatar_token.cancel()
         profile = self.services.foundation.progress.profile
         artwork = self.services.artwork
-        size = round(40 * self.devicePixelRatioF())
+        size = round(64 * self.devicePixelRatioF())
 
         def load(token: Cancellation):
             stats = profile(account.id)
