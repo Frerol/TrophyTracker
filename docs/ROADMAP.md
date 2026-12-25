@@ -33,7 +33,7 @@ machine, and the Android companion starts only after desktop 1.0.
 
 **Build and packaging**
 
-- [ ] CI: run the tests on Linux and Windows for every push
+- [x] CI: run the tests on Linux and Windows for every push
 - [ ] Include `LICENSE` in the AppImage and Windows packages
 - [ ] Linux AppImage
 - [ ] Test the AppImage on a clean system of a second distribution: first start,
