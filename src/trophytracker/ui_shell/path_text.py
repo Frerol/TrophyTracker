@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QLabel
 
-from .components import label
+from .components import ElidedLabel
 
 
 def display_path(path: Path, home: Path | None) -> str:
@@ -20,8 +20,7 @@ def entered_path(value: str, home: Path | None) -> Path:
 
 
 def path_label(path: Path, home: Path | None, suffix: str = "") -> QLabel:
-    widget = label(display_path(path, home) + suffix)
-    widget.setWordWrap(True)
+    widget = ElidedLabel(display_path(path, home) + suffix, "secondary", middle=True)
     widget.setToolTip(str(path))
     widget.setAccessibleName(str(path) + suffix)
     return widget

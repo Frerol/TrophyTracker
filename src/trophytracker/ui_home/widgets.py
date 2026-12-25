@@ -2,12 +2,11 @@
 from datetime import UTC, datetime
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap, QResizeEvent
-from PySide6.QtWidgets import QLabel, QScrollArea, QSizePolicy, QWidget
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import QLabel, QScrollArea, QWidget
 
 from ..artwork import ArtworkImage
-from ..ui_shell.components import label
-from ..ui_shell.theme import COLORS
+from ..ui_shell.components import IconTile
 
 
 def scroll_area(content: QWidget) -> QScrollArea:
@@ -15,29 +14,10 @@ def scroll_area(content: QWidget) -> QScrollArea:
     area.setWidgetResizable(True)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setWidget(content)
+    area.viewport().setAutoFillBackground(False)
+    content.setAutoFillBackground(False)
+    area.verticalScrollBar().setProperty("compact", True)
     return area
-
-
-def wrapped(text: str, role: str = "secondary") -> QLabel:
-    widget = label(text, role)
-    widget.setWordWrap(True)
-    return widget
-
-
-class ElidedLabel(QLabel):
-    def __init__(self, text: str) -> None:
-        super().__init__()
-        self._full = text
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setText(text)
-        self.setToolTip(text)
-        self.setAccessibleName(text)
-
-    def resizeEvent(self, event: QResizeEvent) -> None:
-        super().resizeEvent(event)
-        self.setText(self.fontMetrics().elidedText(
-            self._full, Qt.TextElideMode.ElideRight, self.width()))
 
 
 def pixmap(image: ArtworkImage) -> QPixmap:
@@ -47,11 +27,7 @@ def pixmap(image: ArtworkImage) -> QPixmap:
 
 
 def image_slot(size: int, fallback: str = "") -> QLabel:
-    slot = label(fallback, "caption")
-    slot.setFixedSize(size, size)
-    slot.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    slot.setStyleSheet(f"background: {COLORS['raised']}; border-radius: 8px;")
-    return slot
+    return IconTile(fallback, size)
 
 
 def as_utc(date: datetime) -> datetime:

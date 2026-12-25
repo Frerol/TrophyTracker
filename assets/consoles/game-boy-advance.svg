@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="gba-title gba-desc">
+  <title id="gba-title">ゲームボーイアドバンス</title>
+  <desc id="gba-desc">紫の初代ゲームボーイアドバンス。横長で丸い本体、中央の液晶画面、左の十字キー、右のA・Bボタン、下部のSELECT・START。</desc>
+  <defs>
+<linearGradient id="gba-top" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#aaa4ee"></stop><stop offset="0.50" stop-color="#8175d0"></stop><stop offset="1.00" stop-color="#6758b4"></stop></linearGradient>
+<linearGradient id="gba-front" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#7968c3"></stop><stop offset="1.00" stop-color="#56469a"></stop></linearGradient>
+<linearGradient id="gba-side" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.00" stop-color="#6151a5"></stop><stop offset="1.00" stop-color="#3c357b"></stop></linearGradient>
+<linearGradient id="gba-screen" x1="0%" y1="0%" x2="55%" y2="100%"><stop offset="0.00" stop-color="#89a8ac"></stop><stop offset="0.50" stop-color="#516f7c"></stop><stop offset="1.00" stop-color="#3a5464"></stop></linearGradient>
+<linearGradient id="gba-button" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#aeb4c2"></stop><stop offset="1.00" stop-color="#818a9e"></stop></linearGradient>
+<filter id="gba-shadow" x="-22%" y="-22%" width="144%" height="156%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#101827" flood-opacity=".22"></feDropShadow>
+    </filter>
+  </defs>
+  <g filter="url(#gba-shadow)" stroke-linejoin="round" stroke-linecap="round">
+<g transform="matrix(.9 .28 .45 -.47 15 168)">
+<path d="M 24 2 Q 6 3 3 20 L 0 71 Q 1 94 22 106 Q 49 118 96 115 Q 151 118 177 106 Q 195 94 194 71 L 190 20 Q 188 3 171 2 Q 146 -2 96 0 Q 51 -2 24 2 Z" fill="url(#gba-side)"></path>
+</g>
+<path d="M 25.80,149.04 L 25.80,164.04 189.60,215.00 189.60,200.00 Z" fill="url(#gba-front)"></path>
+<g transform="matrix(.9 .28 .45 -.47 15 153)">
+<path d="M 24 2 Q 6 3 3 20 L 0 71 Q 1 94 22 106 Q 49 118 96 115 Q 151 118 177 106 Q 195 94 194 71 L 190 20 Q 188 3 171 2 Q 146 -2 96 0 Q 51 -2 24 2 Z" fill="url(#gba-top)" stroke="#b9b5ed" stroke-width=".6"></path>
+<path d="M 10 28 Q 9 77 26 101 M 184 28 Q 185 77 168 101" fill="none" stroke="#cbc6f4" stroke-width=".7" opacity=".7"></path>
+<rect x="43" y="17" width="109" height="83" rx="7" fill="#283143" stroke="#62598f" stroke-width="1"></rect>
+<rect x="50" y="31" width="95" height="62" rx="1" fill="url(#gba-screen)"></rect>
+<path d="M 51 92 L 105.1 92 L 74.7 32 H 51 Z" fill="#bdd8df" opacity=".14"></path>
+<path d="M 52 92 L 143 92" fill="none" stroke="#8eaeb9" stroke-width="0.5" opacity=".55"></path>
+<text transform="translate(98 23) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="4.7" fill="#e3e8ed" font-style="italic" font-weight="bold" text-anchor="middle">GAME BOY ADVANCE</text>
+<path d="M 19.6 55 H 26.4 V 61.6 H 33 V 68.4 H 26.4 V 75 H 19.6 V 68.4 H 13 V 61.6 H 19.6 Z" fill="#778395" stroke="#121e2a" stroke-width=".6"></path>
+<circle cx="23" cy="65" r="2.0" fill="#182734"></circle>
+<path d="M 20.3 74 L 25.7 74" fill="none" stroke="#84919b" stroke-width="0.5"></path>
+<circle cx="163" cy="61" r="7.3" fill="#61529e"></circle>
+<circle cx="163" cy="61" r="6.4" fill="url(#gba-button)" stroke="#c9cede" stroke-width=".6"></circle>
+<text transform="translate(163 59.6) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="4.2" fill="#e4e8ec" font-weight="bold" text-anchor="middle">B</text>
+<circle cx="179" cy="73" r="7.3" fill="#61529e"></circle>
+<circle cx="179" cy="73" r="6.4" fill="url(#gba-button)" stroke="#c9cede" stroke-width=".6"></circle>
+<text transform="translate(179 71.6) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="4.2" fill="#e4e8ec" font-weight="bold" text-anchor="middle">A</text>
+<ellipse cx="28" cy="29" rx="4" ry="1.9" fill="#4a467a" transform="rotate(25 28 29)"></ellipse>
+<text transform="translate(34 28) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#c1b9e7">START</text>
+<ellipse cx="28" cy="43" rx="4" ry="1.9" fill="#4a467a" transform="rotate(25 28 43)"></ellipse>
+<text transform="translate(34 42) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#c1b9e7">SELECT</text>
+<path d="M 161 21.0 L 181.0 26.0" fill="none" stroke="#4e4885" stroke-width="1"></path>
+<path d="M 161 24.1 L 180.2 29.1" fill="none" stroke="#4e4885" stroke-width="1"></path>
+<path d="M 161 27.2 L 179.4 32.2" fill="none" stroke="#4e4885" stroke-width="1"></path>
+<path d="M 161 30.3 L 178.6 35.3" fill="none" stroke="#4e4885" stroke-width="1"></path>
+<path d="M 161 33.4 L 177.8 38.4" fill="none" stroke="#4e4885" stroke-width="1"></path>
+<circle cx="177" cy="91" r="1.8" fill="#94d469"></circle>
+<text transform="translate(180 95) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2" fill="#d4cdf0" text-anchor="end">POWER</text>
+<text transform="translate(96 104) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="3.4" fill="#d6d1ed" font-weight="bold" text-anchor="middle">Nintendo</text>
+</g>
+</g>
+</svg>

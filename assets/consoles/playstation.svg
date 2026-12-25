@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="ps-title ps-desc">
+  <title id="ps-title">プレイステーション</title>
+  <desc id="ps-desc">初代プレイステーションのグレーの本体。大きな丸いディスク蓋、左側のPOWERとRESET、右側のOPEN、前面に2組のメモリーカード口とコントローラー端子。</desc>
+  <defs>
+<linearGradient id="ps-top" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#e6e6e5"></stop><stop offset="0.50" stop-color="#d6d6d7"></stop><stop offset="1.00" stop-color="#bebfc2"></stop></linearGradient>
+<linearGradient id="ps-front" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#cccccf"></stop><stop offset="1.00" stop-color="#b2b5ba"></stop></linearGradient>
+<linearGradient id="ps-side" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.00" stop-color="#b2b5ba"></stop><stop offset="1.00" stop-color="#8d929b"></stop></linearGradient>
+<linearGradient id="ps-base" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#969aa2"></stop><stop offset="1.00" stop-color="#787f89"></stop></linearGradient>
+<linearGradient id="ps-lid" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#e4e4e5"></stop><stop offset="0.50" stop-color="#d0d1d4"></stop><stop offset="1.00" stop-color="#b9bdc3"></stop></linearGradient>
+<linearGradient id="ps-button" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#d9dadc"></stop><stop offset="1.00" stop-color="#b6bac1"></stop></linearGradient>
+<filter id="ps-shadow" x="-22%" y="-22%" width="144%" height="156%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#101827" flood-opacity=".22"></feDropShadow>
+    </filter>
+  </defs>
+  <g filter="url(#ps-shadow)" stroke-linejoin="round" stroke-linecap="round">
+<path d="M 24.75,163.83 Q 22.95,165.71 26.55,166.83 L 174.15,212.75 Q 177.75,213.87 179.55,211.99 L 179.55,214.99 Q 177.75,216.87 174.15,215.75 L 26.55,169.83 Q 22.95,168.71 24.75,166.83 Z" fill="url(#ps-base)"></path>
+<path d="M 174.15,212.75 Q 177.75,213.87 179.55,211.99 L 231.75,157.47 Q 233.55,155.59 229.95,154.47 L 229.95,157.47 Q 233.55,158.59 231.75,160.47 L 179.55,214.99 Q 177.75,216.87 174.15,215.75 Z" fill="url(#ps-side)"></path>
+<path d="M 19.80,141.12 Q 18.00,143.00 21.60,144.12 L 176.40,192.28 Q 180.00,193.40 181.80,191.52 L 181.80,214.52 Q 180.00,216.40 176.40,215.28 L 21.60,167.12 Q 18.00,166.00 19.80,164.12 Z" fill="url(#ps-front)"></path>
+<path d="M 176.40,192.28 Q 180.00,193.40 181.80,191.52 L 236.70,134.18 Q 238.50,132.30 234.90,131.18 L 234.90,154.18 Q 238.50,155.30 236.70,157.18 L 181.80,214.52 Q 180.00,216.40 176.40,215.28 Z" fill="url(#ps-side)"></path>
+<g transform="matrix(.9 .28 .45 -.47 18 143)">
+<rect x="0" y="0" width="180" height="130" rx="4" fill="url(#ps-top)"></rect>
+</g>
+<path d="M 187.65,189.41 L 187.65,201.41" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 188.28,188.75 L 188.28,200.75" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 189.45,187.53 L 189.45,199.53" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 190.08,186.87 L 190.08,198.87" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 191.25,185.65 L 191.25,197.65" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 191.88,184.99 L 191.88,196.99" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 193.05,183.77 L 193.05,195.77" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 193.68,183.11 L 193.68,195.11" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 194.85,181.89 L 194.85,193.89" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 195.48,181.23 L 195.48,193.23" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 196.65,180.01 L 196.65,192.01" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 197.28,179.35 L 197.28,191.35" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 198.45,178.13 L 198.45,190.13" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 199.08,177.47 L 199.08,189.47" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 200.25,176.25 L 200.25,188.25" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 200.88,175.59 L 200.88,187.59" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 202.05,174.37 L 202.05,186.37" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 202.68,173.71 L 202.68,185.71" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 203.85,172.49 L 203.85,184.49" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 204.48,171.83 L 204.48,183.83" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 205.65,170.61 L 205.65,182.61" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 206.28,169.95 L 206.28,181.95" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 207.45,168.73 L 207.45,180.73" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 208.08,168.07 L 208.08,180.07" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 209.25,166.85 L 209.25,178.85" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 209.88,166.19 L 209.88,178.19" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 211.05,164.97 L 211.05,176.97" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 211.68,164.31 L 211.68,176.31" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 212.85,163.09 L 212.85,175.09" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 213.48,162.43 L 213.48,174.43" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 214.65,161.21 L 214.65,173.21" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 215.28,160.55 L 215.28,172.55" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 216.45,159.33 L 216.45,171.33" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 217.08,158.67 L 217.08,170.67" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 218.25,157.45 L 218.25,169.45" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 218.88,156.79 L 218.88,168.79" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 220.05,155.57 L 220.05,167.57" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 220.68,154.91 L 220.68,166.91" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 221.85,153.69 L 221.85,165.69" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 222.48,153.03 L 222.48,165.03" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 223.65,151.81 L 223.65,163.81" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 224.28,151.15 L 224.28,163.15" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 225.45,149.93 L 225.45,161.93" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 226.08,149.27 L 226.08,161.27" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 227.25,148.05 L 227.25,160.05" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 227.88,147.39 L 227.88,159.39" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 229.05,146.17 L 229.05,158.17" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 229.68,145.51 L 229.68,157.51" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 230.85,144.29 L 230.85,156.29" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 231.48,143.63 L 231.48,155.63" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<path d="M 232.65,142.41 L 232.65,154.41" fill="none" stroke="#7c8390" stroke-width="1"></path>
+<path d="M 233.28,141.75 L 233.28,153.75" fill="none" stroke="#d3d5da" stroke-width=".55"></path>
+<g transform="matrix(.9 .28 0 1 18.0 143.0)">
+<rect x="34" y="3" width="37" height="19" rx="1" fill="#b5b9c0"></rect>
+<rect x="38" y="5" width="29" height="4.8" rx="0.7" fill="#626a77"></rect>
+<rect x="39.1" y="6.4" width="26.8" height="2" rx="0.4" fill="#283141"></rect>
+<rect x="38" y="12" width="29" height="8.7" rx="1.5" fill="#525d6d"></rect>
+<rect x="39.6" y="13.5" width="25.8" height="5.6" rx="0.8" fill="#202b3c"></rect>
+<rect x="41.6" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="44.2" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="46.800000000000004" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="49.400000000000006" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="52.0" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="54.6" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="57.2" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="59.8" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="62.400000000000006" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<text x="31" y="15.4" font-family="Arial, sans-serif" font-size="3.5" fill="#5f6674">1</text>
+<rect x="109" y="3" width="37" height="19" rx="1" fill="#b5b9c0"></rect>
+<rect x="113" y="5" width="29" height="4.8" rx="0.7" fill="#626a77"></rect>
+<rect x="114.1" y="6.4" width="26.8" height="2" rx="0.4" fill="#283141"></rect>
+<rect x="113" y="12" width="29" height="8.7" rx="1.5" fill="#525d6d"></rect>
+<rect x="114.6" y="13.5" width="25.8" height="5.6" rx="0.8" fill="#202b3c"></rect>
+<rect x="116.6" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="119.19999999999999" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="121.8" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="124.39999999999999" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="127.0" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="129.6" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="132.2" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="134.79999999999998" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<rect x="137.4" y="15.3" width="0.7" height="1.4" rx="0.2" fill="#d1ce9f"></rect>
+<text x="106" y="15.4" font-family="Arial, sans-serif" font-size="3.5" fill="#5f6674">2</text>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 142.8)">
+<rect x="45" y="3" width="90" height="124" rx="1" fill="#b5b9c0"></rect>
+<rect x="47" y="5" width="86" height="122" rx="1" fill="url(#ps-top)"></rect>
+<path d="M 45 4 L 45 126" fill="none" stroke="#9c9fa7" stroke-width="0.8"></path>
+<path d="M 135 4 L 135 126" fill="none" stroke="#8d929c" stroke-width="0.8"></path>
+<circle cx="90" cy="66" r="54.8" fill="#979da6"></circle>
+<circle cx="90" cy="66" r="53.4" fill="#707a88"></circle>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 141.5)">
+<circle cx="90" cy="66" r="52.9" fill="url(#ps-lid)" stroke="#eeeeef" stroke-width=".55"></circle>
+<text transform="translate(90 94) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="6.8" fill="#454a55" font-weight="bold" text-anchor="middle" letter-spacing=".4">SONY</text>
+<g transform="translate(83.2 47) scale(.72 -.72)">
+<path d="M 7 5 L 1 7 Q -4 9 1 11 L 7 13 V 9 L 3 9 L 7 7 Z" fill="#e2b83d"></path>
+<path d="M 12 5 L 19 3 Q 26 4 23 7 L 13 11 V 8 L 19 6 L 16 6 Z" fill="#3ca889"></path>
+<path d="M 7 13 L 13 11 L 23 7 L 23 10 L 14 14 Q 10 16 7 14 Z" fill="#3e85b5"></path>
+<path d="M 7 -12 L 15 -9 C 22 -7 23 1 16 2 L 12 .5 V -4 L 15 -3 C 18 -3 18 -6 15 -7 L 12 -8 V 8 L 7 6 Z" fill="#df514c"></path>
+</g>
+<text transform="translate(90 29) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="4.2" fill="#404854" text-anchor="middle">PlayStation</text>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 142.4)">
+<circle cx="22" cy="21" r="11.100000000000001" fill="#9199a5"></circle>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 141.4)">
+<circle cx="22" cy="21" r="10.3" fill="url(#ps-button)" stroke="#ececef" stroke-width=".55"></circle>
+<text transform="translate(22 20.2) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#489c79" text-anchor="middle" font-weight="bold">POWER</text>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 142.4)">
+<circle cx="22" cy="46" r="5.8999999999999995" fill="#9199a5"></circle>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 141.4)">
+<circle cx="22" cy="46" r="5.1" fill="url(#ps-button)" stroke="#ececef" stroke-width=".55"></circle>
+<text transform="translate(22 45.2) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.2" fill="#65717e" text-anchor="middle" font-weight="bold">RESET</text>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 142.4)">
+<circle cx="158" cy="21" r="11.100000000000001" fill="#9199a5"></circle>
+</g>
+<g transform="matrix(.9 .28 .45 -.47 18 141.4)">
+<circle cx="158" cy="21" r="10.3" fill="url(#ps-button)" stroke="#ececef" stroke-width=".55"></circle>
+<text transform="translate(158 20.2) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#5892b1" text-anchor="middle" font-weight="bold">OPEN</text>
+</g>
+<path d="M 23.40,144.43 L 173.70,191.19" fill="none" stroke="#eeeef0" stroke-width=".65"></path>
+</g>
+</svg>

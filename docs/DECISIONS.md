@@ -172,3 +172,25 @@
   replaces old event progress from the completion pages, preserving snapshots
   obtained by opening an event. Zero unlocks from an explicit lookup can be
   shown in that event's detail. No schema migration is needed.
+
+## Desktop redesign, part 1
+
+- The sidebar keeps its 220 px width at the minimum window size, with full
+  destination names and keyboard shortcuts. Search opens the catalog within
+  Home. The dashboard uses its own space for profile and library data, with
+  the catalog search field shown when the explorer opens.
+- Home keeps the four existing profile metrics. RetroAchievements activity
+  for followed users stays in Recent Activity with a manual Refresh button,
+  and the last successful update is shown in UTC. View achievements expands
+  the Now Playing achievement tabs. Session time comes from a matching
+  active local launch.
+- Settings groups routine sync actions in Sync, and the explorer retains
+  selected-console and full-catalog fetches. The Sync result describes the
+  operation run in the current Settings session. The profile sync date comes
+  from the database.
+- System cards show example extensions only where the scanner can identify
+  the console from the extension alone. The shared ROM folder form accepts a
+  path or a folder picked with Browse. It stages the folder in Add/Edit
+  System and saves it in the Library folder manager. Scanning is requested
+  separately. Existing folder assignments and removal confirmations still
+  apply.

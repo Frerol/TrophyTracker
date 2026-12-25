@@ -75,20 +75,24 @@ class SystemsGuiTests(LibraryGuiCase):
         def visible_labels():
             return [item for item in self.systems.findChildren(QLabel) if item.isVisible()]
 
-        self.assertTrue(self.settings_page._section_buttons["Systems"].isChecked())
+        self.assertEqual(self.settings_page.tabs.tabText(self.settings_page.tabs.currentIndex()), "Systems")
         self.assertGreater(self.systems.width(), 670)
         self.assertFalse(self.settings_page.username.isVisible())
-        for name, widget in (("Accounts", self.settings_page.username),
-                             ("Sync", self.settings_page.sync_button),
+        self.settings_page.tabs.setFocus()
+        for name, widget in (("Accounts", self.settings_page.accounts),
+                             ("Sync", self.settings_page.sync.buttons[0]),
                              ("Backup", self.settings_page.backup_status)):
-            QTest.keyClick(self.settings_page._section_buttons[name], Qt.Key.Key_Return)
+            QTest.keyClick(self.settings_page.tabs, Qt.Key.Key_Right)
+            self.assertEqual(self.settings_page.tabs.tabText(self.settings_page.tabs.currentIndex()), name)
             self.assertTrue(widget.isVisible(), name)
             self.assertFalse(self.systems.add.isVisible(), name)
+        self.assertFalse(self.settings_page.username.isVisible())
         self.settings_page.show_section("Systems")
         self.assertIn("Super Nintendo", [item.text() for item in visible_labels()])
         self.assertIn("RetroArch · Snes9x", [item.text() for item in visible_labels()])
-        row = next(item for item in visible_labels() if "1 ROM" in item.text())
-        self.assertEqual(row.text(), f"{Path('~') / 'snes'} · 1 ROM")
+        self.assertIn("1 indexed ROM", [item.text() for item in visible_labels()])
+        row = next(item for item in visible_labels() if item.toolTip() == str(local_path))
+        self.assertEqual(row.text(), str(Path("~") / "snes"))
         self.assertEqual(row.toolTip(), str(local_path))
         self.assertIn(str(local_path), row.accessibleName())
         self.assertIn("Folders for any console", [item.text() for item in visible_labels()])
@@ -99,6 +103,21 @@ class SystemsGuiTests(LibraryGuiCase):
         self.assertIn("Super Nintendo", [item.text() for item in visible_labels()])
         self.assertIn("GameCube", [item.text() for item in visible_labels()])
         self.assertFalse(any("legacy-any-console" in item.text() for item in visible_labels()))
+
+    def test_console_icons_are_local_and_fallback_by_id(self) -> None:
+        """PLAN-LOOK-7: the four bundled consoles draw artwork and others draw initials."""
+        from trophytracker.paths import checkout_root
+        from trophytracker.ui_shell.console_icons import console_tile, load_console_icons
+
+        load_console_icons(checkout_root() / "assets")
+        for console_id in (1, 3, 5, 12):
+            tile = console_tile(console_id, "Any label")
+            self.assertFalse(tile.pixmap().isNull())
+            self.assertEqual(tile.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertFalse(tile.accessibleName())
+        fallback = console_tile(16, "GameCube")
+        self.assertTrue(fallback.pixmap().isNull())
+        self.assertEqual(fallback._tile_text, "GC")
 
     def test_combined_save_highlights_and_scans_only_on_request(self) -> None:
         """PLAN-SYS-2–4: one Save confirms both changes and offers a selected-root scan."""
@@ -114,6 +133,8 @@ class SystemsGuiTests(LibraryGuiCase):
             folder.mkdir(parents=True)
             with patch.object(QFileDialog, "getExistingDirectory", return_value=str(folder)):
                 editor.add_folder.click()
+                editor._folder_editor.browse.click()
+                editor._folder_editor.save.click()
         self.assertEqual(self.foundation.roms.folders(self.alice.id), (unrelated,))
         worker_threads = []
         ui_thread = get_ident()
@@ -150,6 +171,8 @@ class SystemsGuiTests(LibraryGuiCase):
         editor.emulator.executable.setText(str(executable))
         with patch.object(QFileDialog, "getExistingDirectory", return_value=str(occupied.path)):
             editor.add_folder.click()
+            editor._folder_editor.browse.click()
+            editor._folder_editor.save.click()
         editor.save.click()
         self.poll(lambda: "already configured for GameCube" in editor.status.text())
         self.assertTrue(editor.isVisible())
@@ -319,6 +342,8 @@ class SystemsGuiTests(LibraryGuiCase):
         with (patch.object(QFileDialog, "getExistingDirectory", return_value=str(folder)),
               patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes)):
             folders.add_button.click()
+            folders._folder_editor.browse.click()
+            folders._folder_editor.save.click()
             self.poll(lambda: self.systems._editor is not None)
         self.assertEqual(self.window._destination, "settings")
         editor = self.systems._editor

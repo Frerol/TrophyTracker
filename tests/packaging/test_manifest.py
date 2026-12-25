@@ -14,7 +14,7 @@ import tt_manifest  # noqa: E402
 
 class ManifestTests(unittest.TestCase):
     def test_runtime_assets_are_approved_and_repository_relative(self) -> None:
-        """DATA-95: only approved runtime artwork and fonts are bundled."""
+        """DATA-95 and PLAN-LOOK-7: approved icons and their notice ship offline."""
         entries = tt_manifest.runtime_assets()
         destinations = {destination for _, destination in entries}
         self.assertIn("assets/branding/icon.png", destinations)
@@ -23,6 +23,10 @@ class ManifestTests(unittest.TestCase):
             self.assertIn(f"assets/branding/trophytracker-{size}.png", destinations)
         self.assertIn("assets/fonts/Inter-OFL.txt", destinations)
         self.assertIn("assets/fonts/SpaceGrotesk-OFL.txt", destinations)
+        self.assertEqual({item for item in destinations if item.startswith("assets/consoles/")},
+                         {"assets/consoles/mega-drive.svg", "assets/consoles/super-nintendo.svg",
+                          "assets/consoles/game-boy-advance.svg", "assets/consoles/playstation.svg",
+                          "assets/consoles/NOTICE.txt"})
         self.assertNotIn("assets/branding/illustration-c-512.png", destinations)
         self.assertNotIn("assets/branding/wordmark-800.png", destinations)
         self.assertNotIn("database/trophytracker.db", destinations)

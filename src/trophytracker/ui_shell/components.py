@@ -1,19 +1,56 @@
 """Reusable semantic controls for pages, cards and dialogs."""
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QFocusEvent, QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import (
-    QFrame, QLabel, QLayout, QLayoutItem, QLineEdit, QProgressBar,
-    QPushButton, QVBoxLayout, QWidget,
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import (
+    QColor, QFocusEvent, QFont, QHideEvent, QImage, QKeyEvent, QMouseEvent, QPainter,
+    QPainterPath, QPaintEvent, QPen, QPixmap, QResizeEvent, QShowEvent,
 )
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QLineEdit, QProgressBar,
+    QPushButton, QSizePolicy, QTabBar, QVBoxLayout, QWidget,
+)
+
+
+from .theme import COLORS
 
 
 def label(text: str, role: str = "secondary", parent: QWidget | None = None) -> QLabel:
     widget = QLabel(text, parent)
     widget.setTextFormat(Qt.TextFormat.PlainText)
     widget.setProperty("role", role)
-    if role in {"title", "heading"}:
+    if role in {"title", "heading", "dialogTitle"}:
         widget.setAccessibleDescription("Heading")
     return widget
+
+
+def wrapped(text: str, role: str = "secondary") -> QLabel:
+    widget = label(text, role)
+    widget.setWordWrap(True)
+    return widget
+
+
+class ElidedLabel(QLabel):
+    """Keep the full text available when the available width changes."""
+
+    def __init__(self, text: str, role: str = "", *, middle: bool = False) -> None:
+        super().__init__()
+        self.setProperty("role", role)
+        self._mode = Qt.TextElideMode.ElideMiddle if middle else Qt.TextElideMode.ElideRight
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.set_full_text(text)
+
+    def set_full_text(self, text: str) -> None:
+        self._full = text
+        self.setToolTip(text)
+        self.setAccessibleName(text)
+        self._elide()
+
+    def _elide(self) -> None:
+        self.setText(self.fontMetrics().elidedText(self._full, self._mode, self.contentsRect().width()))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._elide()
 
 
 class Button(QPushButton):
@@ -53,11 +90,34 @@ class Button(QPushButton):
 
 
 def search_field(name: str, parent: QWidget | None = None) -> QLineEdit:
-    field = QLineEdit(parent)
-    field.setAccessibleName(name)
-    field.setPlaceholderText(name)
+    field = text_field(name, name, parent)
     field.setClearButtonEnabled(True)
     return field
+
+
+def text_field(name: str, placeholder: str = "", parent: QWidget | None = None) -> QLineEdit:
+    field = QLineEdit(parent)
+    field.setAccessibleName(name)
+    field.setPlaceholderText(placeholder)
+    return field
+
+
+def tab_bar(name: str) -> QTabBar:
+    tabs = QTabBar()
+    tabs.setAccessibleName(name)
+    tabs.setExpanding(False)
+    tabs.setUsesScrollButtons(False)
+    tabs.setDrawBase(False)
+    return tabs
+
+
+def progress_bar(name: str, *, mode: str = "") -> QProgressBar:
+    bar = QProgressBar()
+    bar.setTextVisible(False)
+    bar.setFixedHeight(6)
+    bar.setAccessibleName(name)
+    bar.setProperty("mode", mode.lower())
+    return bar
 
 
 def status_pill(text: str, tone: str = "", parent: QWidget | None = None) -> QLabel:
@@ -72,24 +132,158 @@ class Panel(QFrame):
         self.setProperty("role", "panel")
 
 
+def divider() -> QFrame:
+    line = QFrame()
+    line.setProperty("role", "divider")
+    line.setFixedHeight(1)
+    return line
+
+
+class EditorDialog(QDialog):
+    """A modal editor with the design's dimmed owner window."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setProperty("role", "editor")
+        self._shade: QWidget | None = None
+
+    def showEvent(self, event: QShowEvent) -> None:
+        owner = self.parentWidget()
+        if owner is not None and self.isModal() and self._shade is None:
+            window = owner.window()
+            shade = QWidget(window)
+            shade.setProperty("role", "scrim")
+            shade.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            shade.setGeometry(window.rect())
+            shade.show()
+            shade.raise_()
+            self._shade = shade
+            window.installEventFilter(self)
+        super().showEvent(event)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        if self._shade is not None:
+            self._shade.parent().removeEventFilter(self)
+            self._shade.hide()
+            self._shade.deleteLater()
+            self._shade = None
+        super().hideEvent(event)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if self._shade is not None and watched == self._shade.parent() and event.type() == QEvent.Type.Resize:
+            self._shade.setGeometry(watched.rect())
+        return super().eventFilter(watched, event)
+
+
+def avatar_pixmap(name: str, scale: float, *, size: int = 40,
+                  image: QImage | None = None) -> QPixmap:
+    pixmap = QPixmap(round(size * scale), round(size * scale))
+    pixmap.setDevicePixelRatio(scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    circle = QRectF(1, 1, size - 2, size - 2)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    clip = QPainterPath()
+    clip.addEllipse(circle)
+    painter.setClipPath(clip)
+    painter.fillPath(clip, QColor(COLORS["turquoise"]))
+    if image is None:
+        font = QFont(QApplication.font())
+        font.setPixelSize(size // 2)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor(COLORS["on_gold"]))
+        painter.drawText(circle, Qt.AlignmentFlag.AlignCenter, name[:1].upper() or "?")
+    else:
+        painter.drawImage(circle, image)
+    painter.setClipping(False)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor(COLORS["gold"]), 2))
+    painter.drawEllipse(circle)
+    painter.end()
+    return pixmap
+
+
+class IconTile(QLabel):
+    def __init__(self, text: str, size: int = 40, *, tone: str = "") -> None:
+        super().__init__()
+        self.setProperty("role", "tile")
+        self.setProperty("tone", tone)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setFixedSize(size, size)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._tile_text = text
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self.pixmap().isNull() and self._tile_text:
+            painter = QPainter(self)
+            painter.setPen(self.palette().color(self.foregroundRole()))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self._tile_text)
+
+
+class Message(Panel):
+    """Inline state with a heading, recovery context and optional actions."""
+
+    def __init__(self, title: str = "", body: str = "", *, icon: str = "!",
+                 tone: str = "", inset: bool = False) -> None:
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        if inset:
+            self.setProperty("role", "message")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(*((0, 0, 0, 0) if inset else (16, 14, 16, 14)))
+        layout.setSpacing(8)
+        content = QHBoxLayout()
+        content.setSpacing(10)
+        self.icon = IconTile(icon, 32, tone=tone)
+        content.addWidget(self.icon, alignment=Qt.AlignmentFlag.AlignTop)
+        column = QVBoxLayout()
+        column.setSpacing(3)
+        self.title = wrapped("", "heading")
+        self.body = wrapped("")
+        column.addWidget(self.title)
+        column.addWidget(self.body)
+        content.addLayout(column, 1)
+        layout.addLayout(content)
+        self._actions = FlowLayout()
+        layout.addLayout(self._actions)
+        self.set_message(title, body)
+
+    def set_message(self, title: str, body: str) -> None:
+        self.title.setText(title)
+        self.body.setText(body)
+        self.setVisible(bool(title or body))
+
+    def add_action(self, button: Button) -> None:
+        self._actions.addWidget(button)
+
+
 class MetricCard(Panel):
     def __init__(self, name: str, value: str | int | None,
-                 parent: QWidget | None = None) -> None:
+                 parent: QWidget | None = None, *, action: Button | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 10, 18, 10)
+        layout.setSpacing(1)
         layout.addWidget(label(name, "caption"))
         self._name = name
         self._value = label("", "metric")
-        self._caption = label("Not yet synced")
+        self._caption = label("Not synced yet")
         layout.addWidget(self._value)
         layout.addWidget(self._caption)
+        if action is not None:
+            layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
         self.set_value(value)
 
     def set_value(self, value: str | int | None) -> None:
-        self._value.setText("—" if value is None else str(value))
+        text = f"{value:,}" if isinstance(value, int) else value
+        self._value.setText("—" if text is None else text)
         self._caption.setVisible(value is None)
-        description = "Unavailable, not yet synced" if value is None else str(value)
-        self.setAccessibleName(f"{self._name}, {description}")
+        description = f"{self._name}, {text if text is not None else 'unavailable, not synced yet'}"
+        self.setAccessibleName(description)
+        self.setAccessibleDescription(description)
 
 
 class ModeProgress(QWidget):
@@ -100,10 +294,7 @@ class ModeProgress(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self._caption = label("")
-        self.bar = QProgressBar()
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(8)
-        self.bar.setProperty("mode", mode.lower())
+        self.bar = progress_bar(f"{mode} progress", mode=mode)
         layout.addWidget(self._caption)
         layout.addWidget(self.bar)
         self.set_progress(completed, total)

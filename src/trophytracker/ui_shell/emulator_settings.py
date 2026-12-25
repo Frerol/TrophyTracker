@@ -4,20 +4,20 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QVBoxLayout,
+    QMessageBox, QVBoxLayout, QWidget,
 )
 
 from ..domain import EmulatorConfig
 from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation
 from ..launch import CoreDiscoveryResult
-from .components import Button, Panel, label
+from .components import Button, label, text_field
 from .discovery import DiscoveryDialog
 from .path_text import display_path, entered_path
 from .ports import Display, Services, ShellPort
 
 
-class EmulatorFields(Panel):
+class EmulatorFields(QWidget):
     source_changed = Signal()
 
     def __init__(self, services: Services, shell: ShellPort,
@@ -36,9 +36,13 @@ class EmulatorFields(Panel):
         self._closed = False
         self._updating = False
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
         layout.addWidget(label("Emulator", "heading"))
         layout.addWidget(label("Shared by all accounts."))
         form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignVCenter)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.executable = self._field("Path to the emulator executable", "Executable")
         self.executable.textChanged.connect(self._executable_changed)
         browse = Button("Browse", compact=True)
@@ -82,9 +86,7 @@ class EmulatorFields(Panel):
 
     @staticmethod
     def _field(placeholder: str, name: str) -> QLineEdit:
-        edit = QLineEdit()
-        edit.setPlaceholderText(placeholder)
-        edit.setAccessibleName(name)
+        edit = text_field(name, placeholder)
         edit.setMinimumWidth(120)
         return edit
 

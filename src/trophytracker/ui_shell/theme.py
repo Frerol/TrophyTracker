@@ -23,15 +23,27 @@ CARD_GAP = 16
 _RULES = """
 QWidget {{ color: {text}; font-size: 14px; }}
 QMainWindow, QDialog, QWidget[role="page"] {{ background: {background}; }}
+QDialog[role="editor"], QWidget[role="editorPage"] {{ background: {panel}; }}
+QWidget[role="scrim"] {{ background: rgba(8, 7, 13, 165); }}
 QFrame[role="sidebar"] {{ background: {sidebar}; }}
 QFrame[role="panel"] {{ background: {panel}; border: 2px solid transparent; border-radius: 12px; }}
 QFrame[role="panel"][highlighted="true"] {{ border-color: {gold}; }}
+QFrame[role="divider"] {{ background: {track}; border: none; }}
 QLabel[role="title"] {{ font-family: "@display@"; font-size: 28px; font-weight: bold; }}
-QLabel[role="heading"] {{ font-family: "@display@"; font-size: 16px; }}
-QLabel[role="metric"] {{ font-family: "@display@"; font-size: 32px; font-weight: bold; }}
-QLabel[role="brand"] {{ font-family: "@display@"; font-size: 20px; font-weight: bold; }}
+QLabel[role="heading"] {{ font-family: "@display@"; font-size: 16px; font-weight: bold; }}
+QLabel[role="dialogTitle"] {{ font-family: "@display@"; font-size: 21px; font-weight: bold; }}
+QLabel[role="stat"] {{ font-family: "@display@"; font-size: 23px; color: {gold}; }}
+QLabel[role="metric"] {{ font-family: "@display@"; font-size: 32px; font-weight: bold; color: {gold}; }}
+QLabel[role="brand"] {{ font-family: "@display@"; font-size: 20px; font-weight: bold; color: {gold}; }}
 QLabel[role="secondary"] {{ color: {secondary}; font-size: 13px; }}
 QLabel[role="caption"] {{ color: {secondary}; font-size: 12px; font-weight: 600; }}
+QLabel[role="strong"] {{ font-weight: 600; }}
+QLabel[role="presence"] {{ color: {turquoise}; font-size: 13px; }}
+QLabel[role="tile"] {{ background: {raised}; border-radius: 9px; color: {text};
+                       font-family: "@display@"; font-weight: bold; }}
+QLabel[role="tile"][tone="turquoise"] {{ background: {turquoise}; color: {on_gold}; }}
+QLabel[role="tile"][tone="gold"] {{ color: {gold}; }}
+QLabel[role="tile"][tone="danger"] {{ color: {danger}; }}
 QLabel[role="pill"] {{ background: {raised}; border-radius: 18px; padding: 5px 10px;
                       font-size: 12px; font-weight: 600; }}
 QLabel[role="pill"][tone="gold"] {{ background: {gold_soft}; color: {gold}; }}
@@ -40,25 +52,37 @@ QLabel[role="pill"][tone="success"] {{ color: {turquoise}; }}
 QPushButton, QToolButton, QComboBox, QLineEdit {{
     min-height: 40px; padding: 0 10px; border: 2px solid {outline}; border-radius: 8px;
 }}
+QPushButton[variant="pill"][overflow="true"] {{ border-radius: 8px; }}
 QPushButton[overflow="true"]::menu-indicator {{ width: 0px; }}
 QPushButton, QToolButton {{ background: {raised}; border-color: {outline_raised}; }}
 QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {input}; }}
 QPushButton[compact="true"], QToolButton[compact="true"] {{ min-height: 36px; }}
+QPushButton[role="textAction"] {{ min-height: 22px; padding: 0 2px; font-size: 12px; }}
+QPushButton[variant="pill"] {{ min-height: 36px; border-radius: 19px; padding: 0 10px;
+                              font-size: 13px; }}
+QPushButton[variant="search"] {{ text-align: left; padding-left: 14px; font-weight: 600; }}
 QPushButton[variant="primary"] {{ background: {gold}; color: {on_gold}; border-color: transparent; }}
 QPushButton[variant="primary"]:hover {{ background: {gold_hover}; }}
 QPushButton[variant="primary"]:pressed {{ background: {gold_pressed}; }}
-QPushButton[variant="ghost"] {{ background: transparent; color: {turquoise}; border-color: transparent; }}
-QPushButton[variant="ghost"]:hover {{ background: {raised}; color: {turquoise_hover}; }}
-QPushButton[variant="ghost"]:pressed {{ background: {panel}; }}
+QPushButton[variant="ghost"], QPushButton[variant="quiet"] {{
+    background: transparent; color: {turquoise}; border-color: transparent;
+}}
+QPushButton[variant="ghost"]:hover, QPushButton[variant="quiet"]:hover {{
+    background: {raised}; color: {turquoise_hover};
+}}
+QPushButton[variant="ghost"]:pressed, QPushButton[variant="quiet"]:pressed {{ background: {panel}; }}
 QPushButton[variant="danger"] {{ background: {danger_soft}; color: {danger}; }}
 QPushButton[variant="danger"]:hover {{ background: {hover}; }}
 QPushButton[variant="danger"]:pressed {{ background: {input}; }}
 QPushButton[variant="chip"] {{ min-height: 32px; border-radius: 18px; }}
 QPushButton[variant="chip"]:checked {{ background: {gold_soft}; color: {gold}; border-color: {gold}; }}
-QPushButton[variant="nav"] {{ text-align: left; border-color: transparent; background: transparent; }}
+QPushButton[variant="nav"] {{ text-align: left; padding-left: 14px; color: {secondary};
+                             border-color: transparent; background: transparent; }}
 QPushButton[variant="nav"]:hover {{ background: {hover}; }}
-QPushButton[variant="nav"]:checked {{ background: {raised}; border-left-color: {gold}; }}
+QPushButton[variant="nav"]:checked {{ background: {raised}; color: {gold}; }}
+QPushButton[variant="account"] {{ background: transparent; border-color: transparent; }}
+QPushButton[variant="account"]:hover {{ background: {raised}; }}
 QPushButton:disabled, QToolButton:disabled {{ background: {panel}; color: {inactive_text}; border-color: {divider}; }}
 QLineEdit, QComboBox, QAbstractItemView {{
     background: {input}; border: 2px solid {outline}; border-radius: 8px;
@@ -69,12 +93,16 @@ QComboBox {{ padding-right: 28px; }}
 QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right;
                         width: 26px; border: none; background: transparent; }}
 QComboBox::down-arrow {{ image: url("@combo_arrow@"); width: 12px; height: 8px; }}
+QListWidget[role="accountList"] {{ background: transparent; border-color: transparent; }}
+QListWidget[role="accountList"]:focus {{ border-color: {turquoise}; }}
+QListWidget[role="accountList"]::item {{ padding: 3px 6px; border-bottom: 1px solid {track}; }}
 QHeaderView, QHeaderView:focus {{ border: none; border-radius: 0; }}
 QHeaderView::section {{ background: {raised}; padding: 0 8px; border: none;
                          border-bottom: 1px solid {divider}; }}
 QPushButton:focus, QToolButton:focus, QLineEdit:focus, QComboBox:focus,
 QAbstractItemView:focus, QPushButton[variant="primary"]:focus,
 QPushButton[variant="ghost"]:focus, QPushButton[variant="danger"]:focus,
+QPushButton[variant="quiet"]:focus, QPushButton[variant="account"]:focus,
 QPushButton[variant="chip"]:focus, QPushButton[variant="chip"]:checked:focus {{
     border-color: {turquoise};
 }}
@@ -82,6 +110,18 @@ QPushButton[variant="nav"]:focus {{ border-top-color: transparent; border-right-
                                    border-bottom-color: transparent; }}
 QPushButton[variant="nav"]:focus:!checked {{ border-left-color: transparent; }}
 QPushButton[variant="nav"][keyboardFocus="true"]:focus {{ border-color: {turquoise}; }}
+QTabBar::tab {{
+    color: {secondary}; background: transparent; border: 2px solid transparent;
+    min-height: 40px; padding: 0 17px; border-top-left-radius: 8px; border-top-right-radius: 8px;
+}}
+QTabBar::tab:hover {{ background: {raised}; color: {text}; }}
+QTabBar::tab:selected {{ color: {gold}; border-bottom-color: {gold}; font-weight: 600; }}
+QTabBar::tab:selected:focus {{ border-color: {turquoise}; }}
+QTabBar::tear {{ width: 0; }}
+QTabWidget::pane {{ border: 1px solid {outline}; border-radius: 8px; }}
+QCheckBox {{ spacing: 8px; padding: 3px; border: 2px solid transparent; }}
+QCheckBox:focus {{ border-color: {turquoise}; border-radius: 5px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; }}
 QMenu, QToolTip {{ background: {panel}; color: {text}; border: 2px solid {outline};
                    border-radius: 8px; padding: 4px; }}
 QMenu::item {{ padding: 8px 24px; }}
@@ -90,6 +130,7 @@ QMenu::item:disabled {{ color: {inactive_text}; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollBar {{ background: transparent; border: none; margin: 0; }}
 QScrollBar:vertical {{ width: 10px; }}
+QScrollBar[compact="true"]:vertical {{ width: 7px; }}
 QScrollBar:horizontal {{ height: 10px; }}
 QScrollBar::handle {{ background: {disabled}; border-radius: 5px; }}
 QScrollBar::handle:vertical {{ min-height: 28px; }}
@@ -97,14 +138,17 @@ QScrollBar::handle:horizontal {{ min-width: 18px; }}
 QScrollBar::handle:hover {{ background: {secondary}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-QProgressBar {{ border: none; border-radius: 4px; background: {track}; }}
-QProgressBar::chunk {{ background: {gold}; border-radius: 4px; }}
+QProgressBar {{ border: none; border-radius: 3px; background: {track}; }}
+QProgressBar::chunk {{ background: {gold}; border-radius: 3px; }}
 QProgressBar[mode="softcore"]::chunk {{ background: {turquoise}; }}
 """
 
 
 def apply_theme(app: QApplication, assets: Path) -> None:
-    """Load bundled font faces and apply the dark theme to all windows."""
+    """Load the bundled theme assets and apply the dark theme to all windows."""
+    from .console_icons import load_console_icons
+
+    load_console_icons(assets)
     log = logging.getLogger(__name__)
     loaded = set()
     for family, weights in (("Inter", ("Regular", "Medium", "SemiBold", "Bold")),

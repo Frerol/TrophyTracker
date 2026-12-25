@@ -52,6 +52,7 @@ class TestPage(Page):
         super().__init__()
         self.events = []
         self.query = ""
+        self.explorer_requests = 0
 
     def set_display(self, display):
         self.events.append(("display", display.generation))
@@ -68,6 +69,7 @@ class TestPage(Page):
 
     def open_explorer(self, text=""):
         self.query = text
+        self.explorer_requests += 1
 
     def job_changed(self, snapshot):
         self.events.append(("job", snapshot.name, snapshot.state))
@@ -94,7 +96,7 @@ class ShellTests(unittest.TestCase):
         self.accounts.activate(self.alice.id)
         self.home, self.library, self.lists = TestPage(), TestPage(), TestPage()
         launch = SimpleNamespace()
-        sync = SimpleNamespace(profile=lambda ctx: ctx.account_id,
+        sync = SimpleNamespace(profile=lambda ctx: SyncSummary(values=1),
                                fetch_catalog=lambda ctx, console_ids, if_stale: SyncSummary())
         self.services = Services(self.foundation, None, sync, None, launch, None)
         self.ui_thread = get_ident()
@@ -205,6 +207,19 @@ class ShellTests(unittest.TestCase):
         self.window.navigate("home")
         self.assertEqual(self.home.query, "")
 
+    def test_sidebar_search_opens_the_catalog_from_other_pages(self):
+        """PLAN-LOOK-2: the visible Search button and Ctrl+K both open catalog search."""
+        self.window.navigate("settings")
+        self.window.activateWindow()
+        self.poll(self.window.isActiveWindow)
+        QTest.keyClick(self.window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(self.window._destination, "home")
+        self.assertEqual(self.home.explorer_requests, 1)
+        self.window.navigate("library")
+        QTest.mouseClick(self.window._search_button, Qt.MouseButton.LeftButton)
+        self.assertEqual(self.window._destination, "home")
+        self.assertEqual(self.home.explorer_requests, 2)
+
     def test_sidebar_focus_indicator_tracks_keyboard_and_mouse(self):
         """GUI-ACCESS-2: retain visible keyboard focus when navigating."""
         self.window.activateWindow()
@@ -256,11 +271,14 @@ class ShellTests(unittest.TestCase):
         self.settings.activate.click()
         self.poll(lambda: self.window.display().account.id == self.bob.id)
         self.assertEqual(self.window._destination, "settings")
-        self.poll(lambda: self.settings.accounts.item(1).text() == "Bob (active)")
+        self.poll(lambda: self.settings.accounts.item(1).text() == "Displayed · Bob")
 
     def test_save_account_keeps_display_and_clears_masked_fields(self):
         """GUI-SET-2, GUI-ACCT-6, DATA-29–31."""
         self.settings_ready()
+        self.assertFalse(self.settings.username.isVisible())
+        self.settings.add_account.click()
+        self.assertTrue(self.settings.username.isVisible())
         self.assertEqual(self.settings.key.echoMode(), QLineEdit.EchoMode.Password)
         self.settings.username.setText("  Charlie ")
         self.settings.key.setText(" fake-charlie ")
@@ -272,15 +290,17 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.settings.username.text(), "")
         self.assertEqual(self.settings.key.text(), "")
         self.assertEqual(self.accounts.credentials(self.accounts.all()[2].id).key, "fake-charlie")
-        with patch.object(QMessageBox, "warning") as warning:
-            self.settings.save_account.click()
-            self.assertIn("both required", warning.call_args.args[2])
+        self.settings.add_account.click()
+        self.settings.save_account.click()
+        self.assertTrue(self.settings._credential_message.isVisible())
+        self.assertIn("both", self.settings._credential_message.body.text())
 
     def test_fallback_notice_updates_on_save_retry_and_remove(self):
         """PLAN-SAFE-1, PLAN-SET-1, DATA-42, DATA-45, DATA-46, DATA-49."""
         self.settings_ready()
         self.assertTrue(self.settings.fallback_notice.isHidden())
         self.vault.fail = True
+        self.settings.add_account.click()
         self.settings.username.setText("Charlie")
         self.settings.key.setText("fallback-secret-9876")
         with patch.object(QMessageBox, "warning") as warning:
@@ -313,6 +333,7 @@ class ShellTests(unittest.TestCase):
         self.assertFalse(self.accounts.get(charlie.id).key_in_fallback)
 
         self.vault.fail = True
+        self.settings.add_account.click()
         self.settings.username.setText("Dana")
         self.settings.key.setText("fallback-dana-secret")
         with patch.object(QMessageBox, "warning") as warning:
@@ -438,7 +459,7 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(failures, [])
 
     def test_profile_sync_slot_survives_navigation(self):
-        """GUI-SET-7, GUI-STATE-4 errata."""
+        """PLAN-SET-2 and GUI-STATE-4: a busy job is reported inline and survives navigation."""
         self.settings_ready()
         release = Event()
         self.addCleanup(release.set)
@@ -452,19 +473,20 @@ class ShellTests(unittest.TestCase):
         done = []
         self.window.coordinate("Sync Everything", synchronize, done.append, self.fail,
                                display=old_display)
-        with patch.object(QMessageBox, "warning") as warning:
-            self.settings.sync_button.click()
-            self.assertIn("Sync Everything is already running", warning.call_args.args[2])
+        panel = self.settings.sync
+        self.settings.show_section("Sync")
+        panel.buttons[0].click()
+        self.assertIn("Sync Everything is running", panel.busy.text())
         self.window.navigate("library")
         release.set()
         self.poll(lambda: done == [2])
         self.assertTrue(any(event[:2] == ("job", "Sync Everything") for event in self.library.events))
         self.window.navigate("settings")
         self.settings.show_section("Sync")
-        self.settings.sync_button.click()
-        self.assertFalse(self.settings.sync_button.isEnabled())
-        self.poll(self.settings.sync_button.isEnabled)
-        self.assertEqual(self.settings.sync_status.text(), "Profile synchronized.")
+        panel.buttons[0].click()
+        self.assertFalse(panel.buttons[0].isEnabled())
+        self.poll(lambda: panel.result.text() == "Profile synchronized.")
+        self.assertTrue(panel.buttons[0].isEnabled())
 
     def test_emulator_configure_persist_and_remove(self):
         """PLAN-SYS-2–4, GUI-SET-4: a routed editor saves and confirms a shared emulator."""
@@ -602,7 +624,7 @@ class ShellTests(unittest.TestCase):
             flow.addWidget(Button("Status filter", variant="chip"))
         self.assertGreater(flow.heightForWidth(250), flow.heightForWidth(900))
         metric = MetricCard("Points", None)
-        self.assertIn("Unavailable", metric.accessibleName())
+        self.assertIn("unavailable", metric.accessibleName().lower())
         metric.set_value(0)
         self.assertEqual(metric.accessibleName(), "Points, 0")
         progress = ModeProgress("Hardcore", None, 12)

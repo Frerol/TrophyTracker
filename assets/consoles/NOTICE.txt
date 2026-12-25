@@ -1,0 +1,6 @@
+Console icons from ZXTune System Icons
+Source: https://zxtune.com/system-icons
+License: GNU Lesser General Public License, version 3.0 (LGPL-3.0)
+https://www.gnu.org/licenses/lgpl-3.0.html
+
+The four SVG files are distributed as supplied in the TrophyTracker design.

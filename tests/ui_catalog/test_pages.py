@@ -10,11 +10,12 @@ from PySide6.QtWidgets import QApplication, QListWidget, QMessageBox, QSpinBox
 from tests.support import FoundationTest, NOW
 from trophytracker.artwork import ArtworkImage
 from trophytracker.domain import Completion, Console, Fingerprint, Game, GameType
-from trophytracker.errors import BusyError, StorageError, TrackerError
+from trophytracker.errors import BusyError, RateLimitError, StorageError, TrackerError
 from trophytracker.jobs import Cancellation, JobContext, JobHandle, JobProgress, JobSnapshot, JobState
 from trophytracker.sync import SyncSummary
 from trophytracker.ui_catalog import create_explorer, create_lists
 from trophytracker.ui_shell.ports import Display
+from trophytracker.ui_shell.sync_settings import SyncSettings
 
 
 class FakeShell:
@@ -96,6 +97,7 @@ class CatalogPagesTest(FoundationTest):
         self.bob = self.app.accounts.save("Bob", "fake-key")
         self.display = Display(self.alice, 1)
         self.shell = FakeShell()
+        self.shell.display = lambda: self.display
         self.art = FakeArtwork()
         self.sync = FakeSync()
         self.services = SimpleNamespace(foundation=self.app, artwork=self.art, sync=self.sync)
@@ -256,33 +258,52 @@ class CatalogPagesTest(FoundationTest):
         self.assertNotIn(1, self.ids(page))
         self.assertIn(self.app.lists.blocked(self.alice.id).id, self.app.lists.memberships(self.alice.id, 1))
 
-    def test_sync_progress_cancel_busy_and_event_invalidation(self) -> None:
-        """GUI-EXP-8/9 and GUI-STATE-4: shared coordinator and monotonic phases."""
-        page = self.explorer()
-        self.assertTrue(page.progress.isHidden())
+    def test_settings_sync_progress_cancel_busy_and_event_invalidation(self) -> None:
+        """PLAN-SET-2, PLAN-SYS-6, GUI-EXP-8 and GUI-STATE-4."""
+        panel = SyncSettings(self.services, self.shell)
+        panel.show()
+        self.addCleanup(panel.close)
+        self.assertTrue(panel.progress.isHidden())
         self.shell.busy = "Verify hashes"
         with patch.object(QMessageBox, "warning") as warning:
-            page._sync_buttons[0].click()
-        self.assertIn("Verify hashes", warning.call_args.args[-1])
+            panel.buttons[1].click()
+        warning.assert_not_called()
+        self.assertIn("Verify hashes", panel.busy.text())
         self.shell.busy = None
-        page._sync_buttons[0].click()
-        self.assertTrue(page.progress.isVisible())
-        self.assertTrue(all(not button.isEnabled() for button in page._sync_buttons))
-        page.job_changed(JobSnapshot(1, page._sync_buttons[0].text(), self.alice.id, JobState.RUNNING,
-                                     JobProgress("Profile", 25, 100)))
-        self.assertIn("Profile 25/100 (25% phase)", page.progress.format())
-        high = page.progress.value()
-        page.job_changed(JobSnapshot(1, page._sync_buttons[0].text(), self.alice.id, JobState.RUNNING,
-                                     JobProgress("Profile", 1, 100)))
-        self.assertEqual(high, page.progress.value())
+        panel.buttons[1].click()
+        self.assertTrue(panel.progress.isVisible())
+        self.assertTrue(all(not button.isEnabled() for button in panel.buttons))
+        name, _, _, _, _, _ = self.shell.coordinated
+        panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.RUNNING,
+                                      JobProgress("Profile", 25, 100)))
+        self.assertIn("Profile · 25/100", panel.busy.text())
+        high = panel.progress.value()
+        panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.RUNNING,
+                                      JobProgress("Profile", 1, 100)))
+        self.assertEqual(high, panel.progress.value())
         with patch.object(JobHandle, "cancel") as cancel:
-            page.cancel.click()
+            panel.cancel.click()
         cancel.assert_called_once()
-        page.job_changed(JobSnapshot(1, page._sync_buttons[0].text(), self.alice.id, JobState.SUCCEEDED))
-        self.assertEqual(100, page.progress.value())
-        self.assertTrue(page.progress.isHidden())
-        self.assertTrue(all(button.isEnabled() for button in page._sync_buttons))
+        panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.CANCELLED))
+        self.assertTrue(panel.progress.isHidden())
+        self.assertTrue(all(button.isEnabled() for button in panel.buttons))
+        self.assertIn("cancelled", panel.result.text())
         self.assertIn("events", self.shell.changes[-1])
+
+        panel.buttons[1].click()
+        name, work, done, _, _, _ = self.shell.coordinated
+        result = work(JobContext(self.alice.id, Cancellation(), lambda _: None))
+        panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.SUCCEEDED))
+        done(result)
+        self.assertEqual(100, panel.progress.value())
+        self.assertIn("events synchronized", panel.result.text())
+
+        panel.buttons[1].click()
+        name, _, _, failed, _, _ = self.shell.coordinated
+        panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.FAILED))
+        failed(RateLimitError("Try again at 12:10.", 600))
+        self.assertIn("rate limit", panel.feedback.title.text())
+        self.assertIn("12:10", panel.feedback.body.text())
 
     def test_missing_console_offer_partial_count_and_explicit_full_request_count(self) -> None:
         """PLAN-NET-3: partial results identify missing lists and full fetch confirms its size."""
@@ -310,25 +331,29 @@ class CatalogPagesTest(FoundationTest):
         self.assertEqual(work(JobContext(self.alice.id, Cancellation(), lambda _: None)).consoles, 3)
         self.assertEqual(self.sync.catalog[-1], (1, 2, 101))
 
-    def test_hash_modes_and_median_summary(self) -> None:
-        """GUI-EXP-8 errata and GUI-DLG-2: default No, optional expanded and summaries."""
-        page = self.explorer()
+    def test_settings_hash_modes_and_median_summary(self) -> None:
+        """PLAN-SET-2, GUI-EXP-8 errata and GUI-DLG-2: hash modes and inline results."""
+        panel = SyncSettings(self.services, self.shell)
+        panel.show()
+        self.addCleanup(panel.close)
         for answer in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes):
             with patch.object(QMessageBox, "question", return_value=answer) as question:
-                page._sync_buttons[2].click()
+                panel.buttons[3].click()
             self.assertEqual(QMessageBox.StandardButton.No, question.call_args.args[-1])
             name, work, success, _, _, _ = self.shell.coordinated
             result = work(JobContext(self.alice.id, Cancellation(), lambda _: None))
-            page.job_changed(JobSnapshot(1, name, self.alice.id, JobState.SUCCEEDED))
+            panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.SUCCEEDED))
             with patch.object(QMessageBox, "information") as info:
                 success(result)
-            self.assertIn("8 games received hashes", info.call_args.args[-1])
-            self.assertIn("rechecked", info.call_args.args[-1])
+            info.assert_not_called()
+            self.assertIn("8 games received hashes", panel.result.text())
+            self.assertIn("rechecked", panel.result.text())
         self.assertEqual([False, True], self.sync.expanded)
-        page._sync_buttons[1].click()
-        with patch.object(QMessageBox, "information") as info:
-            self.shell.coordinated[2](SyncSummary(values=3))
-        self.assertIn("3 games received median times", info.call_args.args[-1])
+        panel.buttons[2].click()
+        name, work, success, _, _, _ = self.shell.coordinated
+        panel.job_changed(JobSnapshot(1, name, self.alice.id, JobState.SUCCEEDED))
+        success(work(JobContext(self.alice.id, Cancellation(), lambda _: None)))
+        self.assertIn("3 games received median times", panel.result.text())
 
     def test_visible_artwork_and_failure_backoff(self) -> None:
         """GUI-EXP-9 and GUI-LST-4: bounded visible loading and failure retry."""

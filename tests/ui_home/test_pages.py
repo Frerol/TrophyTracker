@@ -13,7 +13,7 @@ from trophytracker.domain import (
 )
 from trophytracker.errors import RequestError, TrackerError, ValidationError
 from trophytracker.jobs import Cancellation, JobContext, JobSnapshot, JobState
-from trophytracker.launch import MissingEmulatorError, MissingRomError
+from trophytracker.launch import LocalSession, MissingEmulatorError, MissingRomError
 from trophytracker.library import Library
 from trophytracker.sync import ActivityCard, ActivityResult, LiveAchievement, NowPlayingResult
 from trophytracker.ui_home import create_awards, create_home
@@ -133,7 +133,7 @@ class PagesTest(FoundationTest):
             self.assertEqual(_freshness(NOW - timedelta(seconds=seconds), NOW), f"Last synced {expected}")
 
     def test_metrics_and_adaptive_panels(self):
-        """GUI-HOME-4/12 and GUI-ACCESS-1/3, Home acceptance values and layout."""
+        """PLAN-LOOK-3 and GUI-HOME-4/12: four metrics and responsive panel pairs."""
         stats = ProfileStats(points=12480, true_points=41200, games_beaten=7, games_mastered=3,
                              average=63.25, synced_at=datetime.now(UTC))
         self.app.progress.save_profile(self.account_id, stats, (), ())
@@ -146,17 +146,17 @@ class PagesTest(FoundationTest):
         self.home.resize(804, 720)
         self.home.show()
         self.qt.processEvents()
-        self.assertEqual(self.home._pair.direction(), QBoxLayout.Direction.TopToBottom)
-        self.assertEqual(len({card._value.y() for card in self.home._metrics}), 1)
-        self.home.resize(1200, 800)
-        self.qt.processEvents()
         self.assertEqual(self.home._pair.direction(), QBoxLayout.Direction.LeftToRight)
+        self.assertEqual(len({card._value.y() for card in self.home._metrics}), 1)
+        self.home.resize(740, 800)
+        self.qt.processEvents()
+        self.assertEqual(self.home._pair.direction(), QBoxLayout.Direction.TopToBottom)
 
     def test_explorer_controls_and_preservation(self):
-        """GUI-HOME-5/6/7, GUI-SHELL-5 and GUI-ACCT-4."""
+        """PLAN-LOOK-2/3, GUI-HOME-6/7 and GUI-ACCT-4 preserve the embedded explorer."""
         self.home._search.setText("  ")
         self.assertFalse(self.home._expanded)
-        self.home._explore.click()
+        self.home.open_explorer()
         self.assertTrue(self.home._expanded)
         self.assertEqual(self.explorer.query, "  ")
         self.explorer.search.hide.assert_called_once_with()
@@ -170,13 +170,11 @@ class PagesTest(FoundationTest):
         self.home.reset_root()
         self.assertFalse(self.home._expanded)
         self.assertEqual(self.home._search.text(), "")
-        self.home._open_lists()
-        self.shell.navigate.assert_called_once_with("lists")
         self.home.open_explorer("new")
         self.display(self.account_id)
         self.assertFalse(self.home._expanded)
         self.assertEqual(self.explorer.query, "")
-        self.home._search.setText("new")
+        self.home.open_explorer("new")
         self.home._back.click()
         self.assertFalse(self.home._expanded)
 
@@ -211,13 +209,14 @@ class PagesTest(FoundationTest):
         self.assertEqual(self.home._sync_button.text(), "Syncing…")
         _, _, _, failed, _ = self.shell.jobs.pop()
         failed(RequestError("Offline"))
-        self.assertIn("cached data", self.home._feedback.text())
-        self.assertEqual(self.home._feedback.toolTip(), "Offline")
+        self.assertIn("Saved data", self.home._sync_message.body.text())
+        self.assertEqual(self.home._sync_message.toolTip(), "Offline")
         self.home._sync_button.click()
         _, work, done, _, _ = self.shell.jobs.pop()
         done(work(ctx))
         self.shell.drain()
         self.sync.profile.assert_called_with(ctx, force=True)
+        self.sync.activity.assert_not_called()
         self.assertEqual([copy.id for copy in self.app.roms.copies(self.account_id)], [untouched.id])
         self.assertNotEqual(missing.id, untouched.id)
 
@@ -239,7 +238,8 @@ class PagesTest(FoundationTest):
         self.assertEqual([row.title for row in self.home._data.entries],
                          ["Unmatched", "Unfinished", "Unknown", "Finished"])
         self.assertIn("No catalog match · Progress unavailable", self.labels(self.home))
-        self.assertIn("Combined · 0/12 achievements", self.labels(self.home))
+        self.assertTrue(any(item.accessibleName() == "0/12 achievements"
+                            for item in self.home.findChildren(QLabel)))
         play = next(widget for widget in self.home.findChildren(type(self.home._sync_button))
                     if widget.accessibleName() == "Play Unmatched")
         self.assertFalse(play.isEnabled())
@@ -257,12 +257,18 @@ class PagesTest(FoundationTest):
         self.shell.drain()
         self.assertTrue(loose.path.is_file())
 
-    def test_cold_activity_stream_retry_and_account_change(self):
-        """GUI-HOME-12/13, GUI-ACCT-4 and GUI-STATE-2/5."""
+    def test_requested_activity_stream_failure_and_account_change(self):
+        """PLAN-NET-1, GUI-HOME-12, GUI-ACCT-4 and GUI-STATE-2/5."""
         self.display(self.account_id)
+        self.home.set_visible(True)
+        self.home.refresh()
+        self.home._tick()
+        self.shell.drain()
+        self.sync.activity.assert_not_called()
         panel = self.home._activity
-        panel.tick()
-        panel.tick(force=True)
+        self.assertIn("Never updated", panel._updated_at.text())
+        panel.refresh.click()
+        panel.refresh.click()
         self.assertEqual(len(self.shell.dispatch), 1)
         card = ActivityCard("Friend", last_seen=NOW.astimezone(timezone(timedelta(hours=-3))),
                             game_id=10, game_title="Test game", console_name="NES", earned=2, total=10,
@@ -271,20 +277,21 @@ class PagesTest(FoundationTest):
         self.sync.activity.side_effect = lambda *args, publish, **kwargs: (
             publish(card) or ActivityResult((card,), NOW, False, False, 180))
         result = work(token)
-        panel.tick(fetch=False)
+        panel.drain()
         self.assertIn("Friend", self.labels(panel))
         self.assertIn("2026-12-23 12:00", self.labels(panel))
         self.assertIn("2/10 achievements · Played 1h05m", self.labels(panel))
         done(result)
-        panel.tick()
+        self.assertIn("Updated 2026-12-23 12:00 UTC", panel._updated_at.text())
+        panel.drain()
         self.assertEqual(self.shell.dispatch, [])
         self.sync.activity.side_effect = RequestError("Offline")
-        panel.tick(force=True)
+        panel.refresh.click()
         self.shell.drain()
-        self.assertIn("Unable to refresh", panel._title.text())
-        self.assertEqual(panel._previous.retry_seconds, 360)
+        self.assertIn("Unable to refresh", panel._message.title.text())
         self.assertIn("Friend", self.labels(panel))
-        panel.tick(force=True)
+        self.assertIn("Updated 2026-12-23 12:00 UTC", panel._updated_at.text())
+        panel.refresh.click()
         _, stale, _, _, _ = self.shell.dispatch.pop()
         self.display(self.add_account("Bob"))
         stale(result)
@@ -304,6 +311,8 @@ class PagesTest(FoundationTest):
         panel = self.home._now
         self.assertIn("Playing: Playing game", self.labels(panel))
         self.assertIn("2/3 achievements · 66.7% unlocked", self.labels(panel))
+        self.assertTrue(panel._tabs.isHidden())
+        panel._details.click()
         self.assertIn("15/30 points · 1 hardcore unlocked · 10 hardcore points", self.labels(panel))
         self.assertEqual(panel._tabs.tabText(0), "Locked (1)")
         self.assertEqual(panel._tabs.tabText(1), "Unlocked (2)")
@@ -314,11 +323,28 @@ class PagesTest(FoundationTest):
         self.sync.now_playing.side_effect = RequestError("Offline")
         panel._refresh.click()
         self.shell.drain()
-        self.assertIn("Refresh failed", panel._status.text())
-        self.assertIn("2 minutes", panel._status.text())
+        self.assertIn("Refresh failed", panel._message.title.text())
+        self.assertIn("2 minutes", panel._message.body.text())
         self.assertEqual(panel._tabs.tabText(1), "Unlocked (2)")
         self.display()
         self.assertTrue(panel._tabs.isHidden())
+
+    def test_session_duration_requires_the_active_local_launch(self):
+        """PLAN-LOOK-3: a matching local launch has a duration and remote activity does not."""
+        self.launch.session.return_value = LocalSession(
+            self.account_id, 1, 10, "Test game", NOW - timedelta(minutes=42), 7)
+        self.sync.now_playing.return_value = NowPlayingResult("local", 10, "Test game", None, (), NOW)
+        self.display(self.account_id)
+        self.home.set_visible(True)
+        self.shell.drain()
+        panel = self.home._now
+        self.assertIn("Session · 42 min", self.labels(panel))
+
+        self.sync.now_playing.return_value = NowPlayingResult("remote", 11, "Remote game", None, (), NOW)
+        panel._refresh.click()
+        self.shell.drain()
+        self.assertTrue(panel._session.isHidden())
+        self.assertIn("Recent RA activity: Remote game", self.labels(panel))
 
     def test_awards_counts_new_progress_and_mark_read(self):
         """PLAN-NET-4, GUI-HOME-17, GUI-AWD-1/2/3/4/5 and GUI-SHELL-7."""
@@ -388,7 +414,7 @@ class PagesTest(FoundationTest):
         self.assertEqual(self.art.load.call_count, count)
         page._tabs.setCurrentIndex(2)
         self.qt.processEvents()
-        self.assertIn("Sync Profile, Systems and Events", page._empty[2].text())
+        self.assertIn("Sync Catalog and Profile", page._empty[2].text())
 
     def test_activity_omits_unavailable_counts_but_shows_known_zero(self):
         """GUI-HOME-12 and SYNC-44: only available count pairs are displayed."""
@@ -397,38 +423,36 @@ class PagesTest(FoundationTest):
         unknown = ActivityCard("Unknown", game_id=20, total=12, played_seconds=3600)
         zero = ActivityCard("Zero", game_id=21, earned=0, total=15)
         self.sync.activity.return_value = ActivityResult((unknown, zero), NOW, False, False, 180)
-        panel.tick()
+        panel.refresh.click()
         self.shell.drain()
         self.assertEqual([text for text in self.labels(panel) if " achievements" in text],
                          ["0/15 achievements"])
         self.assertIn("Played 1h00m", self.labels(panel))
 
-    def test_partial_activity_keeps_zero_counts_and_resumes_base_interval(self):
-        """GUI-HOME-13 and SYNC-44/45/46, partial refresh with same-game progress."""
+    def test_partial_activity_keeps_zero_counts(self):
+        """PLAN-NET-1 and SYNC-44/46: partial refresh preserves known same-game progress."""
         self.display(self.account_id)
         panel = self.home._activity
         other = ActivityCard("Earlier", last_seen=NOW - timedelta(minutes=15))
         old = ActivityCard("Later", last_seen=NOW, game_id=20, game_title="Test", console_name="NES",
                            earned=0, total=12)
         self.sync.activity.return_value = ActivityResult((other, old), NOW, False, False, 180)
-        panel.tick()
+        panel.refresh.click()
         self.shell.drain()
         caption = self.labels(panel)
         self.assertLess(caption.index("Later"), caption.index("Earlier"))
         fresh = ActivityCard("Later", last_seen=NOW, game_id=20, game_title="Test", console_name="NES",
                              presence="New presence")
         self.sync.activity.return_value = ActivityResult((fresh, other), NOW, True, False, 360)
-        panel.tick(force=True)
+        panel.refresh.click()
         self.shell.drain()
-        self.assertIn("Partially updated", panel._title.text())
+        self.assertIn("partially updated", panel._message.title.text())
         self.assertIn("0/12 achievements", self.labels(panel))
         self.assertIn("New presence", self.labels(panel))
-        self.assertEqual(panel._previous.retry_seconds, 360)
         self.sync.activity.return_value = ActivityResult((old,), NOW, False, False, 180)
-        panel.tick(force=True)
+        panel.refresh.click()
         self.shell.drain()
-        self.assertEqual(panel._previous.retry_seconds, 180)
-        self.assertEqual(panel._title.text(), "Recent Activity")
+        self.assertTrue(panel._message.isHidden())
         self.assertNotIn("Earlier", self.labels(panel))
 
     def test_launch_guard_and_cover_picker_failure(self):

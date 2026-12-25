@@ -8,7 +8,7 @@ from weakref import ref
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QMouseEvent, QResizeEvent
 from PySide6.QtWidgets import (
-    QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QProgressBar,
+    QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox,
     QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
@@ -16,17 +16,20 @@ from shiboken6 import isValid
 from ..console_names import console_name
 from ..artwork import ArtRequest
 from ..diagnostics import redactor
-from ..domain import LibraryEntry, ProfileStats, RomCopy
-from ..errors import BusyError, RateLimitError, TrackerError
+from ..domain import Award, LibraryEntry, ProfileStats, RomCopy
+from ..errors import AuthenticationError, BusyError, Cancelled, RateLimitError, TrackerError
 from ..jobs import JobSnapshot
 from ..launch import MissingEmulatorError, MissingRomError
-from ..ui_shell.components import Button, ModeProgress, Panel, label, search_field, status_pill
-from ..ui_shell.console_labels import console_abbreviation
+from ..ui_shell.components import (
+    Button, ElidedLabel, IconTile, Message, MetricCard, Panel, label,
+    progress_bar, search_field, status_pill, wrapped,
+)
+from ..ui_shell.console_icons import console_tile
 from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import CARD_GAP, PAGE_MARGINS
 from .awards import AwardsPage
 from .live import ActivityPanel, NowPlayingPanel
-from .widgets import ElidedLabel, as_utc, counted, image_slot, pixmap, scroll_area, wrapped
+from .widgets import as_utc, counted, pixmap, scroll_area
 
 if TYPE_CHECKING:
     from ..ui_catalog import Explorer
@@ -55,6 +58,7 @@ class _HomeData:
     badges: int
     awards: int
     unread: int
+    award_preview: tuple[Award, ...]
 
 
 def _copy_time(copy: RomCopy) -> float:
@@ -74,29 +78,6 @@ def _freshness(timestamp: datetime | None, now: datetime) -> str:
     return f"Last synced on {timestamp.date().isoformat()}"
 
 
-class _ProfileMetric(Panel):
-    def __init__(self, name: str, link: Button | None = None) -> None:
-        super().__init__()
-        self._name = name
-        layout = QVBoxLayout(self)
-        layout.addWidget(label(name, "caption"))
-        self._value = label("", "metric")
-        self._missing = label("Not synced yet")
-        layout.addWidget(self._value)
-        layout.addWidget(self._missing)
-        if link is not None:
-            layout.addWidget(link, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout.addStretch()
-
-    def set_value(self, value: int | None) -> None:
-        text = f"{value:,}" if value is not None else "—"
-        self._value.setText(text)
-        self._missing.setVisible(value is None)
-        description = f"{self._name}, {text if value is not None else 'unavailable, not synced yet'}"
-        self.setAccessibleName(description)
-        self.setAccessibleDescription(description)
-
-
 class HomePage(Page):
     def __init__(self, services: Services, shell: ShellPort, explorer: "Explorer") -> None:
         super().__init__()
@@ -105,7 +86,6 @@ class HomePage(Page):
         self._explorer = explorer
         self._display = shell.display()
         self._visible = False
-        self._just_activated = False
         self._expanded = False
         self._data = None
         self._version = 0
@@ -113,7 +93,7 @@ class HomePage(Page):
         self._manual_job = None
         self._automatic_job = None
         self._sync_error = ""
-        self._sync_limited = False
+        self._sync_error_title = ""
         self._artwork = []
         self._art_inflight = 0
         self._playing = set()
@@ -122,9 +102,10 @@ class HomePage(Page):
         self.setProperty("role", "page")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*PAGE_MARGINS)
-        layout.setSpacing(CARD_GAP)
+        layout.setSpacing(CARD_GAP - 2)
         header = QHBoxLayout()
         title = QVBoxLayout()
+        title.setSpacing(0)
         title.addWidget(label("Home", "title"))
         self._fresh = label("")
         title.addWidget(self._fresh)
@@ -138,22 +119,27 @@ class HomePage(Page):
         layout.addLayout(header)
         self._feedback = wrapped("")
         layout.addWidget(self._feedback)
-        search = QHBoxLayout()
+        self._sync_message = Message(tone="gold")
+        layout.addWidget(self._sync_message)
+        retry = Button("Sync Profile", variant="quiet", compact=True)
+        retry.clicked.connect(lambda: self._sync_profile(force=True))
+        self._sync_message.add_action(retry)
+        self._retry_sync = retry
+        self._fix_account = Button("Open Accounts", variant="quiet", compact=True)
+        self._fix_account.clicked.connect(lambda: self._shell.manage_accounts())
+        self._sync_message.add_action(self._fix_account)
+        self._search_row = QWidget()
+        search = QHBoxLayout(self._search_row)
+        search.setContentsMargins(0, 0, 0, 0)
+        search.setSpacing(8)
         self._search = search_field("Search catalog")
         self._search.textChanged.connect(self._search_changed)
         self._search.returnPressed.connect(self._submit_query)
         search.addWidget(self._search, 1)
-        self._explore = Button("Explore catalog", variant="chip")
-        self._explore.clicked.connect(lambda: self.open_explorer())
-        search.addWidget(self._explore)
-        lists = Button("Your lists", variant="chip")
-        lists.setCheckable(False)
-        lists.clicked.connect(self._open_lists)
-        search.addWidget(lists)
-        self._back = Button("Back to Home", variant="ghost")
+        self._back = Button("Back to Home", variant="quiet")
         self._back.clicked.connect(self.reset_root)
         search.addWidget(self._back)
-        layout.addLayout(search)
+        layout.addWidget(self._search_row)
 
         content = QWidget()
         dashboard = QVBoxLayout(content)
@@ -162,49 +148,66 @@ class HomePage(Page):
         metrics = QHBoxLayout()
         metrics.setSpacing(CARD_GAP)
         leaderboard = Button("Leaderboard", variant="ghost", compact=True)
-        leaderboard.setStyleSheet("padding-left: 0;")
+        leaderboard.setProperty("role", "textAction")
         leaderboard.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl("https://retroachievements.org/ranking/beaten-games")))
         self._metrics = (
-            _ProfileMetric("Points"),
-            _ProfileMetric("True points"),
-            _ProfileMetric("Beaten games", leaderboard),
-            _ProfileMetric("Mastered games"),
+            MetricCard("Points", None),
+            MetricCard("True points", None),
+            MetricCard("Beaten games", None, action=leaderboard),
+            MetricCard("Mastered games", None),
         )
         for metric in self._metrics:
             metrics.addWidget(metric, 1)
         dashboard.addLayout(metrics)
 
-        self._pair = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self._now = NowPlayingPanel(services, shell, self._live_visible, self._read_home, self._queue_art)
+        self._featured = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._featured.setSpacing(CARD_GAP)
+        self._featured.addWidget(self._now, 52)
+        awards = Panel()
+        award_column = QVBoxLayout(awards)
+        award_column.setContentsMargins(18, 14, 18, 14)
+        award_column.setSpacing(8)
+        award_header = QHBoxLayout()
+        award_header.addWidget(wrapped("Badges and event awards", "heading"), 1)
+        self._award_button = Button("View awards", variant="pill")
+        self._award_button.clicked.connect(self._open_awards)
+        award_header.addWidget(self._award_button)
+        award_column.addLayout(award_header)
+        self._award_summary = wrapped("")
+        self._unread = status_pill("", "gold")
+        award_column.addWidget(self._award_summary)
+        self._award_tiles = QHBoxLayout()
+        self._award_tiles.setSpacing(8)
+        award_column.addLayout(self._award_tiles)
+        award_column.addWidget(self._unread, alignment=Qt.AlignmentFlag.AlignLeft)
+        award_column.addStretch()
+        self._shown_awards = ()
+        self._featured.addWidget(awards, 48)
+        dashboard.addLayout(self._featured)
+
+        self._pair = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._pair.setSpacing(CARD_GAP)
-        continuing = Panel()
-        continuing.setFixedHeight(360)
-        column = QVBoxLayout(continuing)
+        self._continuing = Panel()
+        self._continuing.setFixedHeight(278)
+        column = QVBoxLayout(self._continuing)
+        column.setContentsMargins(18, 14, 16, 10)
+        column.setSpacing(8)
         column.addWidget(label("Continue Playing", "heading"))
         self._continue_body = QWidget()
         self._continue_rows = QVBoxLayout(self._continue_body)
         self._continue_rows.setContentsMargins(0, 0, 0, 0)
+        self._continue_rows.setSpacing(2)
         self._continue = scroll_area(self._continue_body)
         self._continue.setAccessibleName("Continue Playing")
         self._continue.verticalScrollBar().valueChanged.connect(self._load_visible_art)
         column.addWidget(self._continue, 1)
         self._activity = ActivityPanel(services, shell, self._queue_art)
-        self._pair.addWidget(continuing, 2)
-        self._pair.addWidget(self._activity, 1)
+        self._activity.scrolled.connect(self._load_visible_art)
+        self._pair.addWidget(self._continuing, 65)
+        self._pair.addWidget(self._activity, 35)
         dashboard.addLayout(self._pair)
-        self._now = NowPlayingPanel(services, shell, self._live_visible, self._read_home)
-        dashboard.addWidget(self._now)
-        awards = Panel()
-        award_column = QVBoxLayout(awards)
-        award_column.addWidget(label("Badges and event awards", "heading"))
-        self._award_summary = wrapped("")
-        self._unread = status_pill("", "gold")
-        award_column.addWidget(self._award_summary)
-        award_column.addWidget(self._unread, alignment=Qt.AlignmentFlag.AlignLeft)
-        self._award_button = Button("View awards")
-        self._award_button.clicked.connect(self._open_awards)
-        award_column.addWidget(self._award_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        dashboard.addWidget(awards)
         dashboard.addStretch()
         self._dashboard = scroll_area(content)
         self._dashboard.verticalScrollBar().valueChanged.connect(self._load_visible_art)
@@ -222,8 +225,15 @@ class HomePage(Page):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
-        wide = event.size().width() - PAGE_MARGINS[0] - PAGE_MARGINS[2] >= 880
-        self._pair.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        width = event.size().width() - PAGE_MARGINS[0] - PAGE_MARGINS[2]
+        direction = QBoxLayout.Direction.LeftToRight if width >= 710 else QBoxLayout.Direction.TopToBottom
+        self._pair.setDirection(direction)
+        self._featured.setDirection(direction)
+        compact = event.size().height() < 740
+        self.layout().setContentsMargins(*PAGE_MARGINS[:3], 14 if compact else PAGE_MARGINS[3])
+        rows_height = 252 if compact else 278
+        self._continuing.setFixedHeight(rows_height)
+        self._activity.setFixedHeight(rows_height)
 
     def set_display(self, display: Display) -> None:
         if display == self._display:
@@ -234,7 +244,7 @@ class HomePage(Page):
         self._data = None
         self._rows_key = None
         self._sync_error = ""
-        self._sync_limited = False
+        self._sync_error_title = ""
         self._manual_job = self._automatic_job = None
         self._playing.clear()
         self._artwork.clear()
@@ -247,14 +257,12 @@ class HomePage(Page):
         self._header()
 
     def set_visible(self, visible: bool) -> None:
-        self._just_activated = visible and not self._visible
         self._visible = visible
         self._explorer.set_visible(visible and self._expanded)
         if visible:
             self._timer.start()
             self._header()
             if self._live_visible():
-                self._activity.tick()
                 self._now.tick()
         else:
             self._timer.stop()
@@ -278,9 +286,6 @@ class HomePage(Page):
         self._read_home(opportunistic=self._visible)
         if self._expanded:
             self._explorer.refresh()
-        elif self._live_visible():
-            self._activity.tick(force=not self._just_activated)
-        self._just_activated = False
 
     def job_changed(self, snapshot: JobSnapshot) -> None:
         self._explorer.job_changed(snapshot)
@@ -293,17 +298,13 @@ class HomePage(Page):
                 self._rows_key = None
             self._read_home()
 
-    def _open_lists(self) -> None:
-        self._shell.navigate("lists")
-
     def _show_explorer(self, expanded: bool) -> None:
         self._expanded = expanded
         self.setProperty("catalogExpanded", expanded)
         self._dashboard.setVisible(not expanded)
         self._explorer.setVisible(expanded)
         self._explorer.set_visible(expanded and self._visible)
-        self._back.setVisible(expanded)
-        self._explore.setChecked(expanded)
+        self._search_row.setVisible(expanded)
 
     def _search_changed(self, text: str) -> None:
         was_expanded = self._expanded
@@ -328,10 +329,9 @@ class HomePage(Page):
         return self._visible and not self._expanded and not self.window().isMinimized()
 
     def _tick(self) -> None:
-        self._just_activated = False
         self._header()
         if self._live_visible():
-            self._activity.tick()
+            self._activity.drain()
             self._now.tick()
             self._load_visible_art()
 
@@ -352,11 +352,23 @@ class HomePage(Page):
             text = active.progress.detail
         elif active is not None and not own:
             text = f"{active.name} is running."
-        elif self._sync_error and not manual:
-            text = self._sync_error if self._sync_limited else "Unable to sync. Showing cached data."
+
         self._feedback.setText(text)
-        self._feedback.setToolTip(self._sync_error)
         self._feedback.setVisible(bool(text))
+        body = "Saved data is still available."
+        if self._sync_error_title == "API key rejected":
+            body += " Check your saved credentials in Settings."
+        elif self._sync_error_title == "RetroAchievements rate limit":
+            body += " " + self._sync_error
+        if self._sync_error_title and not manual:
+            self._sync_message.set_message(self._sync_error_title, body)
+        else:
+            self._sync_message.hide()
+        self._sync_message.setToolTip(self._sync_error)
+        rejected = self._sync_error_title == "API key rejected"
+        self._fix_account.setVisible(rejected)
+        self._retry_sync.setVisible(not rejected and self._sync_error_title != "RetroAchievements rate limit")
+        self._retry_sync.setEnabled(account is not None and active is None)
 
     def _cancel_profile(self) -> None:
         handle = self._manual_job or self._automatic_job
@@ -373,7 +385,7 @@ class HomePage(Page):
         sync, library = self._services.sync, self._services.library
         if force:
             self._sync_error = ""
-            self._sync_limited = False
+            self._sync_error_title = ""
 
         def work(ctx):
             result = sync.profile(ctx, force=force)
@@ -387,12 +399,11 @@ class HomePage(Page):
             else:
                 self._automatic_job = None
             self._sync_error = ""
-            self._sync_limited = False
+            self._sync_error_title = ""
             self._header()
             self._read_home()
             self._shell.notify_changes(frozenset({"progress", "roms", "events"}))
             if force and self._live_visible():
-                self._activity.tick(force=True)
                 self._now.tick(force=True)
 
         def failed(error):
@@ -400,9 +411,14 @@ class HomePage(Page):
                 self._manual_job = None
             else:
                 self._automatic_job = None
-            self._sync_limited = isinstance(error, RateLimitError)
-            if force or self._sync_limited:
-                self._sync_error = str(error)
+            if isinstance(error, RateLimitError):
+                self._sync_error_title = "RetroAchievements rate limit"
+            elif force and isinstance(error, AuthenticationError):
+                self._sync_error_title = "API key rejected"
+            elif force and not isinstance(error, Cancelled):
+                self._sync_error_title = "Unable to sync profile"
+            if self._sync_error_title:
+                self._sync_error = redactor.redact(str(error))
             self._header()
 
         try:
@@ -437,7 +453,7 @@ class HomePage(Page):
                 configured = frozenset(item.console_id for item in foundation.emulators.all())
                 entries = foundation.roms.continue_playing(account.id, 50)
             events = sum(item.event for item in awards)
-            return _HomeData(profile, entries, consoles, configured, len(awards) - events, events, len(unread))
+            return _HomeData(profile, entries, consoles, configured, len(awards) - events, events, len(unread), awards[:4])
 
         def done(data):
             if version == self._version:
@@ -467,6 +483,7 @@ class HomePage(Page):
         self._award_summary.setText(
             f"{counted(data.badges, 'badge')} · {counted(data.awards, 'event award')}"
             if data and (data.badges or data.awards) else "Sync the profile to load awards.")
+        self._render_awards(data.award_preview if data else ())
         self._set_unread(data.unread if data else 0)
         key = (data.entries, data.consoles, data.configured) if data else None
         if key is not None and key == self._rows_key:
@@ -487,10 +504,41 @@ class HomePage(Page):
             message = "Loading your library…" if data is None else "Play a game from Library to see it here."
             if self._display.account is None:
                 message = "Choose an account in the sidebar to see your library."
-            self._continue_rows.addWidget(wrapped(message))
+            if data is not None and self._display.account:
+                empty = Message("No games to continue", message, icon="▱", inset=True)
+                open_library = Button("Open Library", variant="quiet", compact=True)
+                open_library.clicked.connect(lambda: self._shell.navigate("library"))
+                empty.add_action(open_library)
+                self._continue_rows.addWidget(empty)
+            else:
+                self._continue_rows.addWidget(wrapped(message))
         self._continue_rows.addStretch()
         self._continue_rows.activate()
         scrollbar.setValue(position)
+
+    def _render_awards(self, awards: tuple[Award, ...]) -> None:
+        if awards == self._shown_awards:
+            return
+        self._shown_awards = awards
+        while self._award_tiles.count():
+            widget = self._award_tiles.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        for award in awards:
+            item = QWidget()
+            item.setAccessibleName(award.name)
+            column = QVBoxLayout(item)
+            column.setContentsMargins(0, 1, 0, 0)
+            column.setSpacing(5)
+            badge = IconTile("★", 52, tone="gold")
+            column.addWidget(badge, alignment=Qt.AlignmentFlag.AlignHCenter)
+            if award.icon:
+                self._queue_art(badge, ArtRequest("award", 48, fragment=award.icon))
+            name = wrapped(award.name, "caption")
+            name.setToolTip(award.name)
+            name.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            column.addWidget(name)
+            self._award_tiles.addWidget(item, 1)
 
     def _set_unread(self, unread: int) -> None:
         self._unread.setText(counted(unread, "unread event"))
@@ -511,34 +559,45 @@ class HomePage(Page):
         console = console_name(entry.console_id, data.consoles.get(entry.console_id))
         copy = max(entry.copies, key=_copy_time)
         route = GameRoute(entry.game.id) if entry.game else None
-        row = _ContinueGameRow(self._shell, route) if route else Panel()
+        row = _ContinueGameRow(self._shell, route) if route else QWidget()
+        row.setProperty("role", "playingRow")
         layout = QHBoxLayout(row)
-        abbreviation = console_abbreviation(entry.console_id, console)
-        cover = image_slot(56, abbreviation)
+        layout.setContentsMargins(0, 2, 2, 2)
+        layout.setSpacing(10)
+        cover = console_tile(entry.console_id, console, 44)
         cover.setToolTip(console)
         layout.addWidget(cover)
-        request = ArtRequest("rom", 56, game=entry.game, rom=copy,
+        request = ArtRequest("rom", 44, game=entry.game, rom=copy,
                              console_name=console, title=entry.title)
         self._queue_art(cover, request)
         details = QVBoxLayout()
-        details.addWidget(ElidedLabel(entry.title))
-        details.addWidget(wrapped(console))
+        details.setSpacing(1)
+        details.addWidget(ElidedLabel(entry.title, "strong"))
+        metadata = QHBoxLayout()
+        metadata.setSpacing(8)
+        metadata.addWidget(ElidedLabel(console, "secondary"), 1)
+        details.addLayout(metadata)
         progress = entry.completion
-        if progress and progress.unlocked is not None and progress.total is not None:
-            bar = ModeProgress("Combined", progress.unlocked, progress.total)
-            details.addWidget(bar)
-            summary = f"{progress.unlocked}/{progress.total} achievements"
-        elif progress:
-            summary = f"{progress.percentage:.0f}% complete"
-            details.addWidget(wrapped(summary))
-            bar = QProgressBar()
-            bar.setTextVisible(False)
-            bar.setFixedHeight(8)
+        if progress:
+            known = progress.unlocked is not None and progress.total is not None
+            summary = (f"{progress.unlocked}/{progress.total} achievements" if known
+                       else f"{progress.percentage:.0f}% complete")
+            if known:
+                number = f"{progress.unlocked}/{progress.total}"
+            else:
+                number = f"{progress.percentage:.0f}%"
+            count = label(number, "caption")
+            count.setToolTip(summary)
+            count.setAccessibleName(summary)
+            metadata.addWidget(count)
+            bar = progress_bar(summary)
             bar.setValue(round(progress.percentage))
-            bar.setAccessibleName(summary)
             details.addWidget(bar)
+        elif entry.game:
+            summary = "Progress unavailable"
+            details.addWidget(label(summary))
         else:
-            summary = "Progress unavailable" if entry.game else "No catalog match · Progress unavailable"
+            summary = "No catalog match · Progress unavailable"
             details.addWidget(wrapped(summary))
         configured = entry.console_id in data.configured
         reason = "" if configured else "Configure an emulator in Settings."
@@ -546,13 +605,14 @@ class HomePage(Page):
             details.addWidget(wrapped(reason))
         row.setAccessibleName(" · ".join(filter(None, (entry.title, console, summary, reason))))
         layout.addLayout(details, 1)
-        play = Button("Play", compact=True)
+        play = Button("Play", variant="pill")
         play.setAccessibleName(f"Play {entry.title}")
         play.setEnabled(configured)
         play.clicked.connect(lambda: self._play(entry, play))
         layout.addWidget(play)
         if route:
-            view = Button("Achievements", compact=True)
+            view = Button("Details", variant="quiet", compact=True)
+            view.setAccessibleName(f"View achievements for {entry.title}")
             view.clicked.connect(lambda: self._shell.open_game(route))
             layout.addWidget(view)
         else:

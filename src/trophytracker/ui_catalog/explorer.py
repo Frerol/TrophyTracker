@@ -17,7 +17,6 @@ from .filters import checklist, median_popup
 from .table import GameTable
 
 _TYPES = (GameType.RETAIL, GameType.HOMEBREW, GameType.HACK, GameType.DEMO, GameType.PROTOTYPE)
-_NAMES = ("Sync Profile, Systems and Events", "Sync Median Times", "Sync ROM Hashes")
 _ALL_CONSOLES = "Fetch All Console Lists"
 _SELECTED_CONSOLES = "Fetch Selected Console Lists"
 _AREAS = frozenset({"catalog", "lists", "progress", "roms", "artwork"})
@@ -93,13 +92,9 @@ class Explorer(Page):
         strip = QWidget()
         sync_layout = FlowLayout(strip)
         layout.addWidget(strip)
-        self._sync_buttons = tuple(
-            Button(name, variant="primary" if index == 0 else "secondary", compact=True)
-            for index, name in enumerate(_NAMES)
-        )
-        for button, action in zip(self._sync_buttons, (self._combined, self._medians, self._hashes)):
-            button.clicked.connect(action)
-            sync_layout.addWidget(button)
+        sync_settings = Button("Sync settings", variant="quiet", compact=True)
+        sync_settings.clicked.connect(lambda: self._shell.manage_sync())
+        sync_layout.addWidget(sync_settings)
         self._all_consoles = Button(_ALL_CONSOLES, compact=True)
         self._all_consoles.setToolTip("One Web API request per console. An uncached console registry needs one lookup first.")
         self._all_consoles.clicked.connect(self._fetch_all)
@@ -428,13 +423,10 @@ class Explorer(Page):
         self.status.setVisible(bool(text))
 
     def _enable_sync(self) -> None:
-        for button in (*self._sync_buttons, self._all_consoles, self._fetch_missing):
+        for button in (self._all_consoles, self._fetch_missing):
             button.setEnabled(self._display.account is not None and self._owned is None)
         if self._display.account is None and self._owned is None:
             self._set_status("Choose an account to browse and synchronize the catalog.")
-
-    def _combined(self) -> None:
-        self._start(_NAMES[0], self._sync.combined)
 
     def _fetch_selected(self) -> None:
         if self._missing_lists:
@@ -464,26 +456,6 @@ class Explorer(Page):
         if answer == QMessageBox.StandardButton.Yes and display == self._display:
             self._start(_ALL_CONSOLES, partial(self._sync.fetch_catalog, console_ids=consoles))
 
-    def _medians(self) -> None:
-        self._start(_NAMES[1], self._sync.medians)
-
-    def _hashes(self) -> None:
-        display = self._display
-        if self._owned is not None or display.account is None or self._warn_busy():
-            return
-        answer = QMessageBox.question(
-            self, "Sync ROM Hashes",
-            "Fetch achievement definitions and median times as well as ROM hashes?\n\n"
-            "No fetches hashes only, one request per game. Consoles with local ROMs are fetched first "
-            "(about 45 minutes for those consoles and 1 hour 40 minutes for the whole catalog). "
-            "Yes uses detailed mode, up to three requests per game and about 4 hours. "
-            "A later run resumes eligible work.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.No,
-        )
-        if answer in (QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No) and display == self._display:
-            self._start(_NAMES[2], partial(self._sync.hashes, expanded=answer == QMessageBox.StandardButton.Yes))
-
     def _warn_busy(self) -> bool:
         active = self._foundation.jobs.active()
         if active is None:
@@ -501,26 +473,12 @@ class Explorer(Page):
                 if self._visible:
                     self._confirm_full_catalog(result)
                 return
-            if name == _NAMES[0]:
-                message = "Profile, systems and events synchronized."
-            elif name in (_ALL_CONSOLES, _SELECTED_CONSOLES):
-                message = f"Fetched game lists and hashes for {result.consoles:,} consoles."
-            elif name == _NAMES[1]:
-                if result.values:
-                    message = f"{result.values:,} games received median times."
-                elif result.games:
-                    message = "No new published median times were received."
-                else:
-                    message = "All available median times are already up to date."
-            else:
-                message = f"{result.values:,} games received hashes. Previously unmatched ROMs were rechecked."
+            message = f"Fetched game lists and hashes for {result.consoles:,} consoles."
             if result.notice:
                 message += f" {result.notice}"
             elif result.failures:
                 message += f" {result.failures:,} requests failed. Run again to retry."
             self._set_status(message)
-            if name in _NAMES[1:] and self.isVisible():
-                QMessageBox.information(self, name, message)
 
         def failure(error: TrackerError) -> None:
             if not isinstance(error, Cancelled):
@@ -557,15 +515,10 @@ class Explorer(Page):
             progress = snapshot.progress
             fraction = progress.completed / progress.total if progress.total else 0
             phase_percent = round(100 * min(1, max(0, fraction)))
-            phases = ("Catalog", "Profile", "Events")
-            value = phase_percent
             text = progress.phase
             if progress.total is not None:
                 text += f" {progress.completed:,}/{progress.total:,}"
-            if snapshot.name == _NAMES[0] and progress.phase in phases:
-                value = round((phases.index(progress.phase) * 100 + phase_percent) / len(phases))
-                text += f" ({phase_percent}% phase)"
-            self._highest = max(self._highest, value)
+            self._highest = max(self._highest, phase_percent)
             self.progress.setValue(self._highest)
             self.progress.setFormat(f"{text} · %p%")
             self.progress.setAccessibleDescription(text)

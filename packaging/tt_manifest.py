@@ -41,6 +41,14 @@ RUNTIME_FONTS = (
     "SpaceGrotesk-OFL.txt",
 )
 
+RUNTIME_CONSOLES = (
+    "mega-drive.svg",
+    "super-nintendo.svg",
+    "game-boy-advance.svg",
+    "playstation.svg",
+    "NOTICE.txt",
+)
+
 RAHASHER_FILES: dict[PlatformName, str] = {
     "linux": "RAHasher",
     "windows": "RAHasher.exe",
@@ -145,7 +153,8 @@ def runtime_assets(root: Path | None = None) -> tuple[tuple[Path, str], ...]:
     """Return approved runtime artwork and fonts as (source, bundle path)."""
     base = repository_root() if root is None else Path(root)
     entries: list[tuple[Path, str]] = []
-    for folder, names in (("branding", RUNTIME_BRANDING), ("fonts", RUNTIME_FONTS)):
+    for folder, names in (("branding", RUNTIME_BRANDING), ("fonts", RUNTIME_FONTS),
+                          ("consoles", RUNTIME_CONSOLES)):
         for name in names:
             source = base / "assets" / folder / name
             if not source.is_file():

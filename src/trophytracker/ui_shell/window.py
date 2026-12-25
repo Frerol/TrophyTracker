@@ -9,10 +9,9 @@ from pathlib import Path
 from time import monotonic
 from typing import TypeVar
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (
-    QCloseEvent, QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence,
-    QPainter, QPainterPath, QPen, QPixmap, QResizeEvent, QShortcut,
+    QCloseEvent, QDesktopServices, QIcon, QImage, QKeySequence, QResizeEvent, QShortcut,
 )
 from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMenu,
@@ -24,10 +23,10 @@ from ..diagnostics import redactor
 from ..domain import Account
 from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation, JobContext, JobHandle, JobSnapshot, JobState
-from .components import Button, Panel, label
+from .components import Button, ElidedLabel, Panel, avatar_pixmap, label
 from .dispatch import Dispatcher
 from .ports import AchievementRoute, Destination, Display, GameRoute, Page, Services
-from .theme import COLORS, SIDEBAR_WIDTH
+from .theme import SIDEBAR_WIDTH
 
 T = TypeVar("T")
 _DESTINATIONS: tuple[Destination, ...] = ("home", "library", "lists", "settings")
@@ -93,7 +92,7 @@ class MainWindow(QMainWindow):
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addWidget(self._make_sidebar(icon))
+        root.addWidget(self._make_sidebar())
         column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
@@ -116,22 +115,27 @@ class MainWindow(QMainWindow):
         self._show_root(refresh=True)
         self._shortcut("Alt+Left", self.back)
 
-    def _make_sidebar(self, icon: QIcon) -> Panel:
+    def _make_sidebar(self) -> Panel:
         sidebar = Panel()
         sidebar.setProperty("role", "sidebar")
         sidebar.setFixedWidth(SIDEBAR_WIDTH)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 20, 12, 12)
-        layout.setSpacing(8)
-        brand = QHBoxLayout()
-        emblem = QLabel()
-        emblem.setFixedSize(32, 32)
-        emblem.setPixmap(icon.pixmap(QSize(32, 32), self.devicePixelRatioF()))
-        brand.addWidget(emblem)
-        brand.addWidget(label("TrophyTracker", "brand"))
-        brand.addStretch()
-        layout.addLayout(brand)
+        layout.setContentsMargins(16, 24, 16, 18)
+        layout.setSpacing(6)
+        layout.addWidget(label("TrophyTracker", "brand"))
         layout.addSpacing(12)
+        self._search_button = Button("Search", variant="search")
+        self._search_button.setAccessibleDescription("Open catalog search. Shortcut Ctrl+K.")
+        self._search_button.clicked.connect(lambda: self.request_explorer())
+        search_layout = QHBoxLayout(self._search_button)
+        search_layout.setContentsMargins(0, 0, 14, 0)
+        search_layout.addStretch()
+        hint = label("Ctrl+K", "caption")
+        hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        search_layout.addWidget(hint)
+        layout.addWidget(self._search_button)
+        self._shortcut("Ctrl+K", self.request_explorer)
+        layout.addSpacing(8)
         self._navigation = QButtonGroup(self)
         self._navigation.setExclusive(True)
         self._nav: dict[Destination, Button] = {}
@@ -147,27 +151,30 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
             self._shortcut(shortcut, lambda target=destination: self.navigate(target))
         layout.addStretch()
-        self._account_button = Button("")
+        self._account_button = Button("", variant="account")
         self._account_button.setFixedHeight(60)
         self._account_button.clicked.connect(self._open_accounts)
         self._account_button.setAccessibleDescription("Open the displayed account menu")
         account_layout = QHBoxLayout(self._account_button)
-        account_layout.setContentsMargins(8, 4, 8, 4)
+        account_layout.setContentsMargins(0, 4, 4, 4)
+        account_layout.setSpacing(10)
         self._avatar = QLabel()
         self._avatar.setFixedSize(40, 40)
+        self._avatar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         account_layout.addWidget(self._avatar)
         names = QVBoxLayout()
         names.setSpacing(0)
-        self._account_name = label("", "caption")
+        self._account_name = ElidedLabel("", "strong")
         self._account_caption = label("", "caption")
         self._account_name.setMinimumWidth(0)
         self._account_caption.setMinimumWidth(0)
         self._account_name.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self._account_name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._account_caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         names.addWidget(self._account_name)
         names.addWidget(self._account_caption)
         account_layout.addLayout(names, 1)
         layout.addWidget(self._account_button)
-        layout.addWidget(label(f"v{__version__}", "caption"))
         return sidebar
 
     def _shortcut(self, keys: str, callback: Callable) -> None:
@@ -260,9 +267,13 @@ class MainWindow(QMainWindow):
         self.navigate("library")
         self._pages["library"].scan_folders(folder_ids, display)
 
-    def _manage_accounts(self) -> None:
+    def manage_accounts(self) -> None:
         self.navigate("settings")
         self._pages["settings"].show_section("Accounts")
+
+    def manage_sync(self) -> None:
+        self.navigate("settings")
+        self._pages["settings"].show_section("Sync")
 
     def open_detail(self, widget: QWidget) -> None:
         if self._closing is not None:
@@ -394,44 +405,17 @@ class MainWindow(QMainWindow):
         self._pages["home"].reset_root()
         account = self._display.account
         name = account.username if account else "No account"
-        caption = "Displayed account" if account else "Choose an account"
-        self._account_name.setText(self._account_name.fontMetrics().elidedText(
-            name, Qt.TextElideMode.ElideRight, 126))
-        self._account_name.setToolTip(name)
+        caption = "RetroAchievements" if account else "Choose an account"
+        self._account_name.set_full_text(name)
         self._account_caption.setText(caption)
         self._account_button.setAccessibleName(f"{name}. {caption}")
         self._draw_avatar()
         self._load_avatar()
 
     def _draw_avatar(self, image: QImage | None = None) -> None:
-        scale = self.devicePixelRatioF()
-        pixmap = QPixmap(round(40 * scale), round(40 * scale))
-        pixmap.setDevicePixelRatio(scale)
-        pixmap.fill(Qt.GlobalColor.transparent)
-        circle = QRectF(1, 1, 38, 38)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        clip = QPainterPath()
-        clip.addEllipse(circle)
-        painter.setClipPath(clip)
-        painter.fillPath(clip, QColor(COLORS["turquoise"]))
-        if image is None:
-            account = self._display.account
-            font = QFont(self.font())
-            font.setPixelSize(20)
-            font.setBold(True)
-            painter.setFont(font)
-            painter.setPen(QColor(COLORS["on_gold"]))
-            painter.drawText(circle, Qt.AlignmentFlag.AlignCenter,
-                             account.username[:1].upper() if account else "?")
-        else:
-            painter.drawImage(circle, image)
-        painter.setClipping(False)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(COLORS["gold"]), 2))
-        painter.drawEllipse(circle)
-        painter.end()
-        self._avatar.setPixmap(pixmap)
+        account = self._display.account
+        self._avatar.setPixmap(avatar_pixmap(account.username if account else "",
+                                            self._avatar.devicePixelRatioF(), image=image))
 
     def _load_avatar(self) -> None:
         account = self._display.account
@@ -467,13 +451,18 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self._account_button)
         menu.setAccessibleName("Displayed account menu")
+        menu.setToolTipsVisible(True)
         account = self._display.account
         choices = menu
         if account:
-            choices = QMenu(account.username, menu)
-            menu.addMenu(choices)
+            title = menu.fontMetrics().elidedText(account.username, Qt.TextElideMode.ElideRight, 260)
+            choices = QMenu(title, menu)
+            choices.setToolTipsVisible(True)
+            menu.addMenu(choices).setToolTip(account.username)
         for saved in self._accounts:
-            action = choices.addAction(saved.username)
+            name = choices.fontMetrics().elidedText(saved.username, Qt.TextElideMode.ElideRight, 260)
+            action = choices.addAction(name)
+            action.setToolTip(saved.username)
             if account:
                 action.setCheckable(True)
                 action.setChecked(saved.id == account.id)
@@ -481,7 +470,7 @@ class MainWindow(QMainWindow):
         if self._accounts or account:
             menu.addSeparator()
         menu.addAction("Manage accounts" if account else "Add an account",
-                       self._manage_accounts)
+                       self.manage_accounts)
         if account:
             menu.addAction("Sign out", lambda: self._select_account(None))
         menu.aboutToHide.connect(self._account_button.setFocus)
