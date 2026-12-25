@@ -82,8 +82,10 @@ comes with Dolphin, to be matched.
 
 ## Data and privacy
 
-- Your API key is stored in the operating system's credential vault, not in the
-  database.
+- Your API key is stored in the operating system's credential vault. If the
+  vault is unavailable, the key is kept in the local database instead, and local
+  backups can then contain it. Portable exports never include it.
+- Backups cover the database. Covers you chose yourself are not included yet.
 - Library, progress and settings stay on your computer. The app contacts
   RetroAchievements for your data and artwork, and the libretro thumbnails on
   GitHub and GameTDB for other covers.
