@@ -12,10 +12,12 @@ COLORS = {
     "text": "#ECE9F5", "secondary": "#A9A4BD", "disabled": "#6E6886",
     "on_gold": "#1A1408", "gold": "#F5B83D", "gold_hover": "#F8C963",
     "gold_pressed": "#D99E28", "gold_soft": "#3A2F1C",
-    "turquoise": "#3DD6C3", "turquoise_hover": "#7BE5D8",
+    "turquoise": "#3DD6C3", "turquoise_hover": "#7BE5D8", "turquoise_soft": "#17383C",
     "danger": "#FF8A8A", "danger_soft": "#3A1E27",
     "outline_raised": "#827AA9", "silver": "#C9CCDA", "bronze": "#D98F5C", "inactive_text": "#A29AB4",
 }
+# Backgrounds for a game that has no cover image.
+COVER_TONES = ("#F5B83D", "#3DD6C3", "#E8707A", "#8FA8FF", "#B79CFF", "#F2916B", "#6EC6E8")
 SIDEBAR_WIDTH = 220
 PAGE_MARGINS = (32, 28, 32, 28)
 CARD_GAP = 16
@@ -53,11 +55,11 @@ QLabel[role="tile"][tone="badgeGold"] {{ background: {gold}; color: {on_gold}; f
 QLabel[role="tile"][tone="badgeSilver"] {{ background: {silver}; color: {on_gold}; font-size: 24px; }}
 QLabel[role="tile"][tone="badgeBronze"] {{ background: {bronze}; color: {on_gold}; font-size: 24px; }}
 QLabel[role="tile"][tone="badgeTurquoise"] {{ background: {turquoise}; color: {on_gold}; font-size: 24px; }}
-QLabel[role="pill"] {{ background: {raised}; border-radius: 18px; padding: 5px 10px;
+QLabel[role="pill"] {{ background: {raised}; border-radius: 12px; padding: 5px 10px;
                       font-size: 12px; font-weight: 600; }}
 QLabel[role="pill"][tone="gold"] {{ background: {gold_soft}; color: {gold}; }}
 QLabel[role="pill"][tone="danger"] {{ background: {danger_soft}; color: {danger}; }}
-QLabel[role="pill"][tone="success"] {{ color: {turquoise}; }}
+QLabel[role="pill"][tone="success"] {{ background: {turquoise_soft}; color: {turquoise}; }}
 QPushButton, QToolButton {{
     min-height: 40px; padding: 0 18px; border: 2px solid transparent; border-radius: 8px;
     font-weight: 600;
@@ -107,6 +109,10 @@ QComboBox {{ padding-right: 28px; }}
 QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right;
                         width: 26px; border: none; background: transparent; }}
 QComboBox::down-arrow {{ image: url("@combo_arrow@"); width: 12px; height: 8px; }}
+QComboBox[variant="pill"] {{ min-height: 34px; border: 2px solid transparent; border-radius: 18px;
+                            background: {raised}; font-size: 13px; }}
+QComboBox[variant="pill"]:hover {{ background: {hover}; }}
+QTableView[role="cards"], QTableView[role="cards"]:focus {{ background: transparent; border: none; }}
 QHeaderView, QHeaderView:focus {{ border: none; border-radius: 0; }}
 QHeaderView::section {{ background: {raised}; padding: 0 8px; border: none;
                          border-bottom: 1px solid {divider}; }}
@@ -118,11 +124,13 @@ QPushButton[variant="chip"]:focus, QPushButton[variant="chip"]:checked:focus {{
     border-color: {turquoise};
 }}
 QLineEdit:focus, QComboBox:focus {{ border-width: 2px; min-height: 40px; padding-left: 12px; }}
+QComboBox[variant="pill"]:focus {{ min-height: 34px; padding-left: 13px; }}
 QPushButton[role="textAction"] {{
     min-height: 20px; padding: 0; border: none; border-bottom: 2px solid transparent; border-radius: 0;
     background: transparent; font-size: 13px; font-weight: 400;
 }}
 QPushButton[role="textAction"]:hover {{ background: transparent; }}
+QPushButton[role="textAction"][variant="ghost"] {{ color: {turquoise}; font-size: 14px; }}
 QPushButton[role="titleLink"] {{
     min-height: 18px; padding: 0; border: none; border-bottom: 2px solid transparent; border-radius: 0;
     background: transparent; text-align: left;

@@ -9,6 +9,7 @@ from tests.ui_detail.test_detail import APP, GAME, DetailFixture
 from trophytracker.artwork import ArtworkImage
 from trophytracker.domain import DetailAchievement, GameDetail, ModeUnlock
 from trophytracker.ui_detail import AchievementPage, GamePage
+from trophytracker.ui_detail.rows import ROW_HEIGHT
 from trophytracker.ui_shell.ports import AchievementRoute, GameRoute, Page
 from trophytracker.ui_shell.window import MainWindow, WindowState
 
@@ -79,12 +80,12 @@ class BadgeOrderTests(DetailFixture):
         for _ in range(5):
             APP.processEvents()
             sleep(0.002)
-        page.table.verticalScrollBar().setValue(row * 58)
+        page.table.verticalScrollBar().setValue(row * ROW_HEIGHT)
         APP.processEvents()
 
     def icon_color(self, page: GamePage, row: int, x: int = 0):
         icon = page.table.item(row, 0).icon()
-        image = icon.pixmap(QSize(36, 36)).toImage()
+        image = icon.pixmap(QSize(52, 52)).toImage()
         return image.pixelColor(x, 0)
 
     def badge_color(self, page: AchievementPage, x: int = 0):
@@ -183,15 +184,13 @@ class BadgeOrderTests(DetailFixture):
         page.filter.setCurrentIndex(2)
         self.assertEqual(page._rows[0].id, 35)
         self.assertEqual(page.table.currentRow(), 0)
-        self.assertTrue(page.view.isEnabled())
 
         page.filter.setCurrentIndex(0)
         self.assertEqual(page._rows[page.table.currentRow()].id, 35)
         page.mode.setCurrentIndex(1)
         self.assertEqual(page.table.currentRow(), 1)
         self.assertEqual(page._rows[1].id, 35)
-        self.assertTrue(page.view.isEnabled())
-        page.view.click()
+        page.table.opened.emit(page.table.currentRow())
         achievement = self.window._active_page()
         self.assertIsInstance(achievement, AchievementPage)
         self.wait(lambda: achievement.title.text() == "No Pause")

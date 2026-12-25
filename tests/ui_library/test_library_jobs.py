@@ -10,11 +10,11 @@ from unittest.mock import patch
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from trophytracker.domain import LibraryStatus
 from trophytracker.errors import Cancelled, TrackerError
 from trophytracker.jobs import JobProgress
 from trophytracker.library import ScanIssue, ScanResult
 from trophytracker.sync import SyncSummary
+from trophytracker.ui_library.states import LibraryFilter
 from .support import LibraryGuiCase, pump
 
 
@@ -337,7 +337,7 @@ class HashFetchTests(LibraryGuiCase):
         """GUI-LIB-18, GUI-LIB-19, GUI-LIB-3: unmatched hint and explicit fetch flow."""
         self.add_copy("Loose.gba", 5, digest="aa")
         self.load_library()
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.PROBLEMS].click()
         self.poll(lambda: not self.page.hint_panel.isHidden())
         hint = self.page.hint_label.text()
         self.assertIn("Game Boy Advance", hint)
@@ -380,7 +380,7 @@ class HashFetchTests(LibraryGuiCase):
         self.foundation.catalog.replace_hashes(1, ("deadbeef",), datetime.now(UTC))
         self.add_copy("Loose.gba", 5, digest="aa")
         self.load_library()
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.NO_ACHIEVEMENTS].click()
         self.poll(lambda: not self.page.hint_panel.isHidden())
         hint = self.page.hint_label.text()
         self.assertIn("not in the RetroAchievements catalog", hint)
@@ -393,7 +393,7 @@ class HashFetchTests(LibraryGuiCase):
         self.add_console(19, "Wii")
         self.add_copy("Compressed.rvz", 19, digest=None)
         self.load_library()
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.PROBLEMS].click()
         self.poll(lambda: not self.page.hint_panel.isHidden())
         hint = self.page.hint_label.text()
         self.assertIn("could not calculate this file's hash", hint)
@@ -412,7 +412,7 @@ class HashFetchTests(LibraryGuiCase):
         self.add_copy("Compressed.rvz", 19, digest=None)
         self.add_copy("Loose.gba", 5, digest="aa")
         self.load_library()
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.PROBLEMS].click()
         self.poll(lambda: not self.page.hint_panel.isHidden())
         hint = self.page.hint_label.text()
         self.assertIn("could not calculate this file's hash", hint)
@@ -427,9 +427,9 @@ class HashFetchTests(LibraryGuiCase):
         self.add_game(1, 5, "Known")
         self.foundation.catalog.replace_hashes(1, ("deadbeef",), datetime.now(UTC))
         self.add_copy("Compressed.rvz", 19, digest=None)
-        self.add_copy("Loose.gba", 5, digest="aa")
+        self.add_copy("Known.gba", 5, digest="aa")
         self.load_library()
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.PROBLEMS].click()
         self.poll(lambda: not self.page.hint_panel.isHidden())
         hint = self.page.hint_label.text()
         self.assertIn("could not calculate this file's hash", hint)
@@ -501,7 +501,7 @@ class HashFetchTests(LibraryGuiCase):
         """GUI-LIB-18, GUI-STATE-4: explicit fetch during another job warns."""
         self.add_copy("Loose.gba", 5, digest="aa")
         self.load_library()
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.PROBLEMS].click()
         self.poll(lambda: not self.page.fetch_hashes_button.isHidden())
         release = Event()
         self.addCleanup(release.set)

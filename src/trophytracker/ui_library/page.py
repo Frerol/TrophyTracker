@@ -11,7 +11,7 @@ from PySide6.QtCore import QSignalBlocker, QTimer, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog,
-    QLabel, QMenu, QMessageBox, QStackedWidget, QTextBrowser, QVBoxLayout,
+    QMenu, QMessageBox, QStackedWidget, QTextBrowser, QVBoxLayout,
     QWidget,
 )
 
@@ -22,7 +22,9 @@ from ..errors import BusyError, Cancelled, TrackerError, ValidationError
 from ..jobs import Cancellation, JobSnapshot, JobState
 from ..library import ScanResult, suggest_title
 from ..roms import rom_title
-from ..ui_shell.components import Button, FlowLayout, Panel, label, search_field
+from ..ui_shell.components import (
+    Button, FlowLayout, Message, Panel, StatusLabel, label, pill_combo, search_field,
+)
 from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import CARD_GAP, PAGE_MARGINS
 from .covers import COVER_SIZE, CoverCache, image_from_artwork
@@ -32,7 +34,11 @@ from .formatting import (
     verify_summary,
 )
 from .grid import CoverGrid
+from .help import CardHelpDialog, folder_text, unrecognized_text
 from .match import MatchDialog
+from .states import (
+    CardState, EntryKey, LibraryFilter, card_state, entry_key, in_filter, title_keys, unavailable_copies,
+)
 
 if TYPE_CHECKING:
     from ..sync import SyncSummary
@@ -50,6 +56,8 @@ class _LibrarySnapshot:
     console_names: dict[int, str]
     configured_consoles: frozenset[int]
     missing_hash_consoles: tuple[int, ...]
+    unavailable: dict[int, Path]
+    states: dict[EntryKey, CardState]
 
 
 class LibraryPage(Page):
@@ -63,7 +71,7 @@ class LibraryPage(Page):
         self._has_data = False
         self._load_seq = 0
         self._query = ""
-        self._status = LibraryStatus.ALL
+        self._status = LibraryFilter.ALL
         self._system_id: int | None = None
         self._entries: tuple[LibraryEntry, ...] = ()
         self._base_entries: tuple[LibraryEntry, ...] = ()
@@ -72,6 +80,9 @@ class LibraryPage(Page):
         self._console_names: dict[int, str] = {}
         self._configured_consoles: frozenset[int] = frozenset()
         self._missing_hash_consoles: tuple[int, ...] = ()
+        # None means that the folders have to be checked again.
+        self._unavailable: dict[int, Path] | None = None
+        self._states: dict[EntryKey, CardState] = {}
         self._snapshot: _LibrarySnapshot | None = None
         self._summary_result: ScanResult | None = None
         self._summary_kind: str | None = None
@@ -88,6 +99,7 @@ class LibraryPage(Page):
         self._match_dialog: MatchDialog | None = None
         self._folders_dialog: QDialog | None = None
         self._details_dialog: QDialog | None = None
+        self._help_dialog: CardHelpDialog | None = None
         self._context_menu: QMenu | None = None
         self._visible = False
         self._covers = CoverCache()
@@ -106,17 +118,20 @@ class LibraryPage(Page):
 
         header = QHBoxLayout()
         header.setSpacing(12)
+        heading = QVBoxLayout()
+        heading.setSpacing(2)
         self.title_label = label("Library", "title")
-        header.addWidget(self.title_label)
+        heading.addWidget(self.title_label)
         self.count_label = label("", "secondary")
         self.count_label.setAccessibleName("Indexed ROM count")
         self.count_label.setMinimumWidth(90)
-        header.addWidget(self.count_label)
+        heading.addWidget(self.count_label)
+        header.addLayout(heading)
         header.addStretch(1)
         self.folders_button = Button("Folders")
         self.folders_button.clicked.connect(self.open_folders)
         header.addWidget(self.folders_button)
-        self.scan_button = Button("Scan", variant="primary")
+        self.scan_button = Button("Scan")
         self.scan_button.setAccessibleName("Scan")
         self.scan_menu = QMenu(self.scan_button)
         self.scan_menu.setToolTipsVisible(True)
@@ -139,17 +154,18 @@ class LibraryPage(Page):
         self.toolbar = QWidget()
         toolbar_layout = FlowLayout(self.toolbar, spacing=8)
         self.search = search_field("Search library")
-        self.search.setFixedWidth(300)
+        self.search.setFixedWidth(200)
         self.search.textChanged.connect(self._search_changed)
         toolbar_layout.addWidget(self.search)
         self.filter_group = QButtonGroup(self)
         self.filter_group.setExclusive(True)
-        self.chips: dict[LibraryStatus, Button] = {}
+        self.chips: dict[LibraryFilter, Button] = {}
         for status, text in (
-            (LibraryStatus.ALL, "All"),
-            (LibraryStatus.IN_PROGRESS, "In progress"),
-            (LibraryStatus.MASTERED, "Mastered"),
-            (LibraryStatus.UNMATCHED, "Unmatched"),
+            (LibraryFilter.ALL, "All"),
+            (LibraryFilter.IN_PROGRESS, "In progress"),
+            (LibraryFilter.MASTERED, "Mastered"),
+            (LibraryFilter.NO_ACHIEVEMENTS, "No achievements"),
+            (LibraryFilter.PROBLEMS, "With problems"),
         ):
             chip = Button(text, variant="chip")
             chip.setAccessibleName(f"Filter {text}")
@@ -157,10 +173,10 @@ class LibraryPage(Page):
             self.filter_group.addButton(chip)
             self.chips[status] = chip
             toolbar_layout.addWidget(chip)
-        self.chips[LibraryStatus.ALL].setChecked(True)
-        self.system_combo = QComboBox()
-        self.system_combo.setAccessibleName("System")
-        self.system_combo.setMinimumWidth(170)
+        self.chips[LibraryFilter.ALL].setChecked(True)
+        self.system_combo = pill_combo("System")
+        self.system_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.system_combo.setMaximumWidth(164)
         self.system_combo.addItem("All systems", None)
         self.system_combo.currentIndexChanged.connect(self._system_changed)
         toolbar_layout.addWidget(self.system_combo)
@@ -168,9 +184,7 @@ class LibraryPage(Page):
 
         status_row = QHBoxLayout()
         status_row.setSpacing(8)
-        self.status_label = label("", "secondary")
-        self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName("Library status")
+        self.status_label = StatusLabel("Library status")
         status_row.addWidget(self.status_label, 1)
         self.cancel_button = Button("Cancel", compact=True)
         self.cancel_button.clicked.connect(self._cancel_job)
@@ -192,16 +206,12 @@ class LibraryPage(Page):
         self.summary_panel.hide()
         outer.addWidget(self.summary_panel)
 
-        self.hint_panel = Panel()
-        hint_layout = QHBoxLayout(self.hint_panel)
-        hint_layout.setContentsMargins(12, 8, 12, 8)
-        self.hint_label = label("", "secondary")
-        self.hint_label.setWordWrap(True)
+        self.hint_panel = Message("", "", icon="?")
+        self.hint_label = self.hint_panel.body
         self.hint_label.setAccessibleName("Unmatched ROM help")
-        hint_layout.addWidget(self.hint_label, 1)
         self.fetch_hashes_button = Button("Fetch catalog hashes", compact=True)
         self.fetch_hashes_button.clicked.connect(self._manual_hash_fetch)
-        hint_layout.addWidget(self.fetch_hashes_button)
+        self.hint_panel.add_action(self.fetch_hashes_button)
         self.hint_panel.hide()
         outer.addWidget(self.hint_panel)
 
@@ -210,23 +220,23 @@ class LibraryPage(Page):
         empty_layout = QVBoxLayout(self.empty_panel)
         empty_layout.setContentsMargins(24, 24, 24, 24)
         empty_layout.addStretch(1)
-        self.empty_label = label("", "secondary")
-        self.empty_label.setWordWrap(True)
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_message = Message("", "", icon="i")
+        self.empty_message.setFixedWidth(480)
+        self.empty_label = self.empty_message.body
         self.empty_label.setAccessibleName("Library state")
-        empty_layout.addWidget(self.empty_label)
         self.empty_action = Button("Add a folder", variant="primary")
         self.empty_action.clicked.connect(self.open_folders)
-        action_row = QHBoxLayout()
-        action_row.addStretch(1)
-        action_row.addWidget(self.empty_action)
-        action_row.addStretch(1)
-        empty_layout.addLayout(action_row)
-        empty_layout.addStretch(1)
+        self.clear_filters_button = Button("Clear search and filters")
+        self.clear_filters_button.clicked.connect(self.reset_root)
+        self.empty_message.add_action(self.empty_action)
+        self.empty_message.add_action(self.clear_filters_button)
+        empty_layout.addWidget(self.empty_message, alignment=Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addStretch(2)
         self.grid = CoverGrid(self._covers)
         self.grid.cover_requested.connect(self._request_cover)
         self.grid.activated.connect(self._activate_index)
         self.grid.play_requested.connect(self._play_index)
+        self.grid.help_requested.connect(self._show_help)
         self.grid.context_requested.connect(self._show_context_menu)
         self.content_stack.addWidget(self.empty_panel)
         self.content_stack.addWidget(self.grid)
@@ -254,6 +264,7 @@ class LibraryPage(Page):
             self._load_seq += 1
             self._show_no_account_state()
             return
+        self._unavailable = None
         # Decoded UI covers may be stale after hidden-page file or cover changes.
         # The artwork service keeps its own bounded decoded cache, so clearing this
         # one only forces a cheap re-decode for visible cards.
@@ -267,7 +278,7 @@ class LibraryPage(Page):
         if self._display.account is None:
             return
         self._query = ""
-        self._status = LibraryStatus.ALL
+        self._status = LibraryFilter.ALL
         self._system_id = None
         self._set_controls_from_filters()
         blocker = QSignalBlocker(self.system_combo)
@@ -292,7 +303,6 @@ class LibraryPage(Page):
         self._clear_job_ui()
         if snapshot.state is JobState.CANCELLED:
             self.status_label.setText(self._cancelled_text(kind))
-            self.status_label.show()
         elif snapshot.state is JobState.FAILED and not account_matches:
             self.status_label.setText("")
         elif snapshot.state is JobState.SUCCEEDED and not account_matches:
@@ -307,13 +317,14 @@ class LibraryPage(Page):
             if self._display.account is None:
                 self._show_no_account_state()
             else:
+                self._unavailable = None
                 self._request_reload(preserve_scroll=True)
 
     # ------------------------------------------------------- account state
     def _reset_for_account(self, account_id: int | None) -> None:
         self._load_seq += 1
         self._query = ""
-        self._status = LibraryStatus.ALL
+        self._status = LibraryFilter.ALL
         self._system_id = None
         self._set_controls_from_filters()
         self._clear_data()
@@ -338,6 +349,8 @@ class LibraryPage(Page):
         self._console_names = {}
         self._configured_consoles = frozenset()
         self._missing_hash_consoles = ()
+        self._unavailable = None
+        self._states = {}
         self._snapshot = None
         self._has_data = False
         self._loaded_account_id = None
@@ -405,6 +418,7 @@ class LibraryPage(Page):
         text = self._query
         status = self._status
         console_id = self._system_id
+        known_unavailable = self._unavailable
         if not self._has_data or self._loaded_account_id != account_id:
             self.count_label.setText("Loading library…")
             self._show_empty("Loading library…")
@@ -416,16 +430,25 @@ class LibraryPage(Page):
             roms = foundation.roms
             catalog = foundation.catalog
             base = roms.entries(account_id)
-            if not text and console_id is None and status == LibraryStatus.ALL:
+            stored = status.stored_status
+            if not text and console_id is None and stored == LibraryStatus.ALL:
                 filtered = base
             else:
-                filtered = roms.entries(account_id, text=text, console_id=console_id,
-                                        status=status)
+                filtered = roms.entries(account_id, text=text, console_id=console_id, status=stored)
             folders = roms.folders(account_id)
             names = {console.id: console.name for console in catalog.configurable_consoles()}
             configured = frozenset(config.console_id
                                    for config in foundation.emulators.all())
             missing = catalog.missing_hash_consoles(account_id)
+            token.check()
+            unavailable = (unavailable_copies(base, folders) if known_unavailable is None
+                           else known_unavailable)
+            token.check()
+            unmatched = {entry.console_id for entry in base if entry.game is None}
+            titles = {cid: title_keys(catalog.titles(cid)) for cid in unmatched}
+            states = {entry_key(entry): card_state(entry, unavailable, missing, titles) for entry in base}
+            filtered = tuple(entry for entry in filtered
+                             if in_filter(states.get(entry_key(entry), CardState.READY), status))
             token.check()
             return _LibrarySnapshot(
                 account_id=account_id,
@@ -436,6 +459,8 @@ class LibraryPage(Page):
                 console_names=names,
                 configured_consoles=configured,
                 missing_hash_consoles=missing,
+                unavailable=unavailable,
+                states=states,
             )
 
         def complete(snapshot: _LibrarySnapshot) -> None:
@@ -456,7 +481,7 @@ class LibraryPage(Page):
                 self.status_label.setText(f"Could not refresh the library: {error}")
         else:
             self.count_label.setText("Library unavailable")
-            self._show_empty(f"Could not refresh the library. {error}")
+            self._show_empty(str(error), title="Could not load the library")
 
     def _apply_snapshot(self, snapshot: _LibrarySnapshot, *, preserve_scroll: bool) -> None:
         if self._display.account is None or self._display.account.id != snapshot.account_id:
@@ -479,6 +504,10 @@ class LibraryPage(Page):
         self._console_names = dict(snapshot.console_names)
         self._configured_consoles = snapshot.configured_consoles
         self._missing_hash_consoles = snapshot.missing_hash_consoles
+        self._unavailable = snapshot.unavailable
+        self._states = snapshot.states
+        problems = sum(state.problem for state in snapshot.states.values())
+        self.chips[LibraryFilter.PROBLEMS].setText(f"With problems {problems:,}" if problems else "With problems")
         self.count_label.setText(indexed_count_text(
             self._total_files, has_account=True, loaded=True))
         self._populate_system_combo(available_ids)
@@ -487,21 +516,23 @@ class LibraryPage(Page):
             self._request_reload(preserve_scroll=preserve_scroll)
             return
         self.grid.set_data(self._entries, self._console_names,
-                           self._configured_consoles, preserve_scroll=preserve_scroll)
+                           self._configured_consoles, states=self._states, preserve_scroll=preserve_scroll)
         if not self._base_entries:
             self._show_empty(
                 "No ROMs are indexed yet. Add a folder for a console, then scan it to index "
                 "your ROM files.",
-                show_add=True,
+                title="Your library is empty", show_add=True,
             )
             self._hint_panel_clear()
         elif not self._entries:
             self._hint_panel_clear()
-            if (self._status == LibraryStatus.UNMATCHED and not self._query.strip()
-                    and self._system_id is None):
-                self._show_empty("No matches: all local ROMs are matched.")
+            whole = not self._query.strip() and self._system_id is None
+            if self._status == LibraryFilter.PROBLEMS and whole:
+                self._show_empty("Every folder is available and every file is recognized.",
+                                 title="No problems found", show_clear=True)
             else:
-                self._show_empty("No local ROMs match the current search and filters.")
+                self._show_empty("No local ROMs match the current search and filters.",
+                                 title="Nothing found", show_clear=True)
         else:
             self.content_stack.setCurrentWidget(self.grid)
             self._update_hint()
@@ -519,11 +550,13 @@ class LibraryPage(Page):
         finally:
             del blocker
 
-    def _show_empty(self, message: str, *, show_add: bool = False) -> None:
-        self.empty_label.setText(message)
+    def _show_empty(self, message: str, *, title: str = "", show_add: bool = False,
+                    show_clear: bool = False) -> None:
+        self.empty_message.set_message(title, message)
         self.empty_action.setVisible(show_add)
         self.empty_action.setEnabled(show_add and self._display.account is not None
                                      and self._job_id is None)
+        self.clear_filters_button.setVisible(show_clear)
         self.content_stack.setCurrentWidget(self.empty_panel)
 
     def _console_name(self, console_id: int) -> str:
@@ -537,7 +570,7 @@ class LibraryPage(Page):
         if self._display.account is not None:
             self._request_reload(preserve_scroll=False)
 
-    def _set_status(self, status: LibraryStatus) -> None:
+    def _set_status(self, status: LibraryFilter) -> None:
         if status == self._status:
             return
         self._status = status
@@ -558,10 +591,14 @@ class LibraryPage(Page):
         self.hint_panel.hide()
 
     def _update_hint(self) -> None:
-        if (self._status != LibraryStatus.UNMATCHED or not self._entries):
+        if (self._status not in {LibraryFilter.NO_ACHIEVEMENTS, LibraryFilter.PROBLEMS} or not self._entries):
             self._hint_panel_clear()
             return
-        unmatched = [entry for entry in self._entries if entry.game is None]
+        unmatched = [entry for entry in self._entries if entry.game is None
+                     and self._states.get(entry_key(entry)) is not CardState.FOLDER_UNAVAILABLE]
+        if not unmatched:
+            self._hint_panel_clear()
+            return
         without_digest = [entry for entry in unmatched
                           if not any(copy.digest for copy in entry.copies)]
         with_digest = [entry for entry in unmatched
@@ -592,13 +629,12 @@ class LibraryPage(Page):
                     "hacks, translations or other dumps without an achievement set. Right-click "
                     "a card and choose Match to game to associate a file manually."
                 )
-        self.hint_label.setText("\n\n".join(parts))
+        self.hint_panel.set_message("", "\n\n".join(parts))
         if missing:
             self.fetch_hashes_button.show()
             self.fetch_hashes_button.setEnabled(self._job_kind != "hash_fetch")
         else:
             self.fetch_hashes_button.hide()
-        self.hint_panel.show()
 
     # -------------------------------------------------------- progress/job
     def _default_status(self, kind: str) -> str:
@@ -656,7 +692,6 @@ class LibraryPage(Page):
         now = time.monotonic()
         if now - self._last_progress_paint >= 0.05:
             self.status_label.setText(text)
-            self.status_label.show()
             self._last_progress_paint = now
             self._pending_progress_text = None
         elif not self._progress_timer.isActive():
@@ -666,7 +701,6 @@ class LibraryPage(Page):
         if (self._pending_progress_text is not None and self._job_id is not None
                 and not self._cancelling):
             self.status_label.setText(self._pending_progress_text)
-            self.status_label.show()
             self._last_progress_paint = time.monotonic()
         self._pending_progress_text = None
 
@@ -715,7 +749,6 @@ class LibraryPage(Page):
         self.cancel_button.setVisible(cancelable)
         self.cancel_button.setEnabled(cancelable)
         self.status_label.setText(status_text or self._default_status(kind))
-        self.status_label.show()
         self._update_header_buttons()
         self._update_hint()
         return handle, None
@@ -754,7 +787,6 @@ class LibraryPage(Page):
         else:
             message = "Cancelling…"
         self.status_label.setText(message)
-        self.status_label.show()
         self._job_handle.cancel()
 
     def _check_no_active_job(self) -> bool:
@@ -886,7 +918,6 @@ class LibraryPage(Page):
         def failure(error: TrackerError) -> None:
             if isinstance(error, Cancelled):
                 self.status_label.setText(self._cancelled_text(kind))
-                self.status_label.show()
                 self._covers.clear()
                 self._shell.notify_changes(frozenset({"roms", "artwork"}))
                 self._request_reload(preserve_scroll=True)
@@ -906,7 +937,6 @@ class LibraryPage(Page):
         self._set_summary(text, result, kind)
         self.status_label.setText(
             "Verification complete." if kind == "verify" else "Scan complete.")
-        self.status_label.show()
         self._shell.notify_changes(frozenset({"roms", "artwork"}))
         self._request_reload(preserve_scroll=True)
         account_id = display.account.id if display.account is not None else None
@@ -992,6 +1022,8 @@ class LibraryPage(Page):
             game = entries[index].game
             if game is not None:
                 self._shell.open_game(GameRoute(game.id))
+            elif self.grid.state(index).problem:
+                self._show_help(index)
             else:
                 self._play_entry(entries[index])
 
@@ -999,6 +1031,41 @@ class LibraryPage(Page):
         entries = self.grid.entries
         if 0 <= index < len(entries):
             self._play_entry(entries[index])
+
+    def _show_help(self, index: int) -> None:
+        entries = self.grid.entries
+        if not 0 <= index < len(entries):
+            return
+        entry, state = entries[index], self.grid.state(index)
+        if not state.problem:
+            self._shell.configure_emulator(entry.console_id)
+            return
+        path = entry.copies[0].path
+        if state is CardState.FOLDER_UNAVAILABLE:
+            unavailable = self._unavailable or {}
+            folder = unavailable.get(entry.copies[0].id, path.parent)
+            games = sum(any(unavailable.get(copy.id) == folder for copy in item.copies)
+                        for item in self._base_entries)
+            title, body, detail = "Folder unavailable", folder_text(folder, games), str(path)
+            actions = (("Check again", self.refresh), ("Manage folders", self.open_folders))
+        else:
+            copy = entry.copies[0]
+            missing = entry.console_id in self._missing_hash_consoles
+            title, detail = "File not recognized", str(path)
+            body = unrecognized_text(entry, self._console_name(entry.console_id), hashes_missing=missing)
+            match = ("Match to game", lambda: self._begin_match(entry, change=False))
+            if not copy.digest:
+                actions = (("Verify hashes", self._verify_hashes), match)
+            elif missing:
+                actions = (("Fetch catalog hashes", self._manual_hash_fetch), match)
+            else:
+                actions = (match,)
+            if entry.console_id in self._configured_consoles:
+                actions = (*actions, ("Play anyway", lambda: self._play_entry(entry)))
+        dialog = CardHelpDialog(title, body, detail, actions, self)
+        self._help_dialog = dialog
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
 
     def _play_entry(self, entry: LibraryEntry) -> None:
         display = self._display
@@ -1122,7 +1189,8 @@ class LibraryPage(Page):
         entry = entries[index]
         menu = QMenu(self)
         play_action = menu.addAction("Play")
-        play_action.setEnabled(entry.console_id in self._configured_consoles)
+        play_action.setEnabled(entry.console_id in self._configured_consoles
+                               and self.grid.state(index) is not CardState.FOLDER_UNAVAILABLE)
         play_action.triggered.connect(lambda *_: self._play_entry(entry))
         if entry.game is None:
             menu.addAction("Match to game",
@@ -1250,7 +1318,6 @@ class LibraryPage(Page):
                 self.status_label.setText("Automatic match cancelled.")
             else:
                 self.status_label.setText(f"Automatic match failed: {error}")
-            self.status_label.show()
 
         self._run_job(
             "auto_match", "Verify ROM hashes",
@@ -1308,7 +1375,6 @@ class LibraryPage(Page):
             else:
                 text = "Automatic match finished."
             self.status_label.setText(text)
-            self.status_label.show()
             current = self._shell.display()
             if (needs_followup and current.account is not None
                     and current.account.id == account_id):
@@ -1319,8 +1385,7 @@ class LibraryPage(Page):
         def failed(error: TrackerError) -> None:
             if not isinstance(error, Cancelled):
                 self.status_label.setText(f"Automatic match failed: {error}")
-                self.status_label.show()
-
+    
         self._shell.submit(work, complete, failed, display=display)
 
     # ------------------------------------------------------------ choose cover
@@ -1402,7 +1467,6 @@ class LibraryPage(Page):
 
         def success(summary: "SyncSummary") -> None:
             self.status_label.setText(self._hash_fetch_completion(summary))
-            self.status_label.show()
             self._shell.notify_changes(frozenset({"roms", "artwork"}))
             self._request_reload(preserve_scroll=True)
 
@@ -1418,7 +1482,6 @@ class LibraryPage(Page):
                 "Unmatched filter to retry."
             )
             self.status_label.setText(text)
-            self.status_label.show()
             self._shell.notify_changes(frozenset({"catalog", "roms"}))
             self._request_reload(preserve_scroll=True)
 
@@ -1439,14 +1502,12 @@ class LibraryPage(Page):
                 self.status_label.setText(self.status_label.text() + " " + message)
             else:
                 self.status_label.setText(message)
-            self.status_label.show()
         elif isinstance(error, TrackerError) and not isinstance(error, Cancelled):
             if manual:
                 QMessageBox.warning(self, "Fetch catalog hashes", str(error))
             self.status_label.setText(
                 f"Catalog hash fetch failed: {error}. Use Fetch catalog hashes in the "
                 "Unmatched filter to retry.")
-            self.status_label.show()
 
     @staticmethod
     def _hash_fetch_completion(summary: "SyncSummary") -> str:

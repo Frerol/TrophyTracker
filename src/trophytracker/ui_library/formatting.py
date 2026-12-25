@@ -5,6 +5,13 @@ from ..domain import LibraryEntry
 from ..library import ScanIssue, ScanResult
 
 from ..ui_shell.console_labels import console_abbreviation
+from .states import CardState
+
+_STATE_TEXT = {
+    CardState.NO_ACHIEVEMENTS: "No achievements found",
+    CardState.UNRECOGNIZED: "File not recognized",
+    CardState.FOLDER_UNAVAILABLE: "Folder unavailable",
+}
 
 
 def progress_caption(entry: LibraryEntry) -> tuple[str, float | None]:
@@ -29,39 +36,42 @@ def progress_caption(entry: LibraryEntry) -> tuple[str, float | None]:
     return f"{rounded}% complete", fraction
 
 
-def card_caption(entry: LibraryEntry, console_name: str) -> str:
-    abbreviation = console_abbreviation(entry.console_id, console_name)
-    progress, _ = progress_caption(entry)
-    return f"{abbreviation} · {progress}"
+def card_status(entry: LibraryEntry, state: CardState = CardState.READY) -> str:
+    """The card's progress, or its problem in words."""
+    return _STATE_TEXT.get(state) or progress_caption(entry)[0]
 
 
-def card_tooltip(entry: LibraryEntry, console_name: str) -> str:
-    progress, _ = progress_caption(entry)
+def card_caption(entry: LibraryEntry, console_name: str, state: CardState = CardState.READY) -> str:
+    return f"{console_abbreviation(entry.console_id, console_name)} · {card_status(entry, state)}"
+
+
+def card_tooltip(entry: LibraryEntry, console_name: str, state: CardState = CardState.READY) -> str:
+    lines = [entry.title, console_name]
+    if state is CardState.FOLDER_UNAVAILABLE:
+        lines.append("The folder of this game cannot be opened. Connect its drive or check the folder.")
     if entry.game is not None:
-        lines = [entry.title, console_name, progress]
+        lines.append(progress_caption(entry)[0])
         if any(copy.manual for copy in entry.copies):
             lines.append("This match was chosen manually.")
-        return "\n".join(lines)
-    has_hash = any(copy.digest for copy in entry.copies)
-    if has_hash:
-        explanation = (
+    elif any(copy.digest for copy in entry.copies):
+        lines.append(
             "Its hash is not in the synced RetroAchievements catalog. Right-click the card "
             "and choose Match to game to associate it manually; manual matching does not "
             "guarantee achievement compatibility."
         )
     else:
-        explanation = (
+        lines.append(
             "This file's format cannot be hashed with the current hasher. GameCube and Wii "
             "RVZ, WIA and GCZ discs can be hashed through Dolphin's dolphin-tool when "
             "installed, then reverified. Right-click the card and choose Match to game to "
             "associate it manually."
         )
-    return "\n".join((entry.title, console_name, explanation))
+    return "\n".join(lines)
 
 
-def card_accessible_text(entry: LibraryEntry, console_name: str, emulator_configured: bool) -> str:
-    progress, _ = progress_caption(entry)
-    parts = [entry.title, console_name, progress]
+def card_accessible_text(entry: LibraryEntry, console_name: str, emulator_configured: bool,
+                         state: CardState = CardState.READY) -> str:
+    parts = [entry.title, console_name, card_status(entry, state)]
     if any(copy.manual for copy in entry.copies):
         parts.append("Manually matched")
     if not emulator_configured:
@@ -76,6 +86,10 @@ def _count(value: int) -> str:
 def _plural(value: int, singular: str, plural: str | None = None) -> str:
     word = singular if value == 1 else (plural or singular + "s")
     return f"{_count(value)} {word}"
+
+
+def counted_games(value: int) -> str:
+    return _plural(value, "game")
 
 
 def _issues(result: ScanResult, category: str) -> tuple[ScanIssue, ...]:

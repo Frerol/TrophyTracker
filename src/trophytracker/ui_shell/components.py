@@ -1,11 +1,12 @@
 """Reusable semantic controls for pages, cards and dialogs."""
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor, QFocusEvent, QFont, QHideEvent, QImage, QKeyEvent, QKeySequence, QMouseEvent,
     QPainter, QPainterPath, QPaintEvent, QPen, QPixmap, QResizeEvent, QShortcut, QShowEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QLineEdit, QProgressBar,
+    QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem,
+    QLineEdit, QProgressBar,
     QPushButton, QSizePolicy, QTabBar, QVBoxLayout, QWidget,
 )
 
@@ -22,10 +23,35 @@ def label(text: str, role: str = "secondary", parent: QWidget | None = None) -> 
     return widget
 
 
+def show_with_text(widget: QWidget, has_text: bool) -> None:
+    """Show a message only when it says something, never as a window of its own."""
+    if not has_text or widget.parentWidget() is not None:
+        widget.setVisible(has_text)
+
+
 def wrapped(text: str, role: str = "secondary") -> QLabel:
     widget = label(text, role)
     widget.setWordWrap(True)
     return widget
+
+
+class StatusLabel(QLabel):
+    """A wrapped line that takes no space while it has nothing to say."""
+
+    def __init__(self, name: str, text: str = "") -> None:
+        super().__init__()
+        self.setProperty("role", "secondary")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self.setAccessibleName(name)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        show_with_text(self, bool(text))
+
+    def clear(self) -> None:
+        self.setText("")
 
 
 class ElidedLabel(QLabel):
@@ -119,6 +145,14 @@ def search_field(name: str, parent: QWidget | None = None) -> QLineEdit:
     field = text_field(name, name, parent)
     field.setClearButtonEnabled(True)
     return field
+
+
+def pill_combo(name: str, texts: tuple[str, ...] = ()) -> QComboBox:
+    combo = QComboBox()
+    combo.setAccessibleName(name)
+    combo.setProperty("variant", "pill")
+    combo.addItems(texts)
+    return combo
 
 
 def text_field(name: str, placeholder: str = "", parent: QWidget | None = None) -> QLineEdit:
@@ -286,6 +320,7 @@ class Message(Panel):
         self.body = wrapped("")
         column.addWidget(self.title)
         column.addWidget(self.body)
+        column.addStretch(1)
         content.addLayout(column, 1)
         layout.addLayout(content)
         self._actions = FlowLayout()
@@ -294,11 +329,51 @@ class Message(Panel):
 
     def set_message(self, title: str, body: str) -> None:
         self.title.setText(title)
+        self.title.setVisible(bool(title))
         self.body.setText(body)
-        self.setVisible(bool(title or body))
+        self.body.setVisible(bool(body))
+        show_with_text(self, bool(title or body))
 
     def add_action(self, button: Button) -> None:
         self._actions.addWidget(button)
+
+
+class ChipGroup(QWidget):
+    """One choice from a wrapping row of chips."""
+
+    currentIndexChanged = Signal(int)
+
+    def __init__(self, name: str, texts: tuple[str, ...]) -> None:
+        super().__init__()
+        self.setAccessibleName(name)
+        layout = FlowLayout(self)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self._group = QButtonGroup(self)
+        for index, text in enumerate(texts):
+            chip = Button(text, variant="chip")
+            chip.setAccessibleDescription(name)
+            self._group.addButton(chip, index)
+            layout.addWidget(chip)
+        self._group.button(0).setChecked(True)
+        self._group.idToggled.connect(
+            lambda index, checked: self.currentIndexChanged.emit(index) if checked else None)
+
+    def currentIndex(self) -> int:
+        return self._group.checkedId()
+
+    def setCurrentIndex(self, index: int) -> None:
+        self._group.button(index).setChecked(True)
+
+    def itemText(self, index: int) -> str:
+        return self._group.button(index).text()
+
+    def setItemText(self, index: int, text: str) -> None:
+        self._group.button(index).setText(text)
+
+    def count(self) -> int:
+        return len(self._group.buttons())
 
 
 class MetricCard(Panel):
@@ -381,6 +456,9 @@ class FlowLayout(QLayout):
 
     def hasHeightForWidth(self) -> bool:
         return True
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
 
     def heightForWidth(self, width: int) -> int:
         return self._arrange(QRect(0, 0, width, 0), False)

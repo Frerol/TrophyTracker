@@ -7,7 +7,7 @@ import math
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QHelpEvent, QKeyEvent, QMouseEvent,
-    QPainter, QPainterPath, QPen, QPolygonF,
+    QImage, QPainter, QPainterPath, QPen,
 )
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QToolTip
 
@@ -15,16 +15,18 @@ from ..console_names import console_name
 from ..domain import LibraryEntry
 from .covers import CoverCache
 from .formatting import (
-    card_accessible_text, card_caption, card_tooltip, console_abbreviation, progress_caption,
+    card_accessible_text, card_status, card_tooltip, console_abbreviation, progress_caption,
 )
-from ..ui_shell.theme import COLORS
+from .states import CardState, EntryKey, entry_key
+from ..ui_shell.theme import COLORS, COVER_TONES
 
 CARD_MIN_WIDTH = 200
 CARD_GAP = 16
-CARD_HEIGHT = 282
+CARD_HEIGHT = 250
 CARD_RADIUS = 12
-COVER_BOX = 128
-PLAY_WIDTH = 86
+CARD_MARGIN = 14
+COVER_HEIGHT = 110
+COVER_BOX = 96
 PLAY_HEIGHT = 40
 
 
@@ -77,6 +79,7 @@ class CoverGrid(QAbstractScrollArea):
     cover_requested = Signal(object)
     activated = Signal(int)
     play_requested = Signal(int)
+    help_requested = Signal(int)
     context_requested = Signal(int, object)
     selection_changed = Signal(int)
 
@@ -86,6 +89,7 @@ class CoverGrid(QAbstractScrollArea):
         self._entries: tuple[LibraryEntry, ...] = ()
         self._console_names: dict[int, str] = {}
         self._configured: frozenset[int] = frozenset()
+        self._states: dict[EntryKey, CardState] = {}
         self._selected: int | None = None
         self._hover: int | None = None
         self._hover_play: int | None = None
@@ -117,12 +121,14 @@ class CoverGrid(QAbstractScrollArea):
 
     def set_data(self, entries: Sequence[LibraryEntry], console_names: Mapping[int, str],
                  configured_consoles: set[int] | frozenset[int], *,
+                 states: Mapping[EntryKey, CardState] | None = None,
                  preserve_scroll: bool = True) -> None:
         old_selection = self._selected_identity()
         old_scroll = self.verticalScrollBar().value()
         self._entries = tuple(entries)
         self._console_names = dict(console_names)
         self._configured = frozenset(configured_consoles)
+        self._states = dict(states or {})
         self._hover = None
         self._hover_play = None
         self._selected = self._find_identity(old_selection) if old_selection else None
@@ -134,21 +140,14 @@ class CoverGrid(QAbstractScrollArea):
         self._sync_accessible()
         self.viewport().update()
 
-    def _selected_identity(self) -> tuple[str, int] | None:
+    def _selected_identity(self) -> EntryKey | None:
         if self._selected is None or self._selected >= len(self._entries):
             return None
-        return self._identity(self._entries[self._selected])
+        return entry_key(self._entries[self._selected])
 
-    @staticmethod
-    def _identity(entry: LibraryEntry) -> tuple[str, int]:
-        if entry.game is not None:
-            return ("game", entry.game.id)
-        rom_id = entry.copies[0].id if entry.copies else 0
-        return ("rom", rom_id)
-
-    def _find_identity(self, identity: tuple[str, int]) -> int | None:
+    def _find_identity(self, identity: EntryKey) -> int | None:
         for index, entry in enumerate(self._entries):
-            if self._identity(entry) == identity:
+            if entry_key(entry) == identity:
                 return index
         return None
 
@@ -178,18 +177,30 @@ class CoverGrid(QAbstractScrollArea):
             return ""
         entry = self._entries[index]
         return card_accessible_text(entry, self.console_name(entry.console_id),
-                                    entry.console_id in self._configured)
+                                    entry.console_id in self._configured, self.state(index))
 
     def tooltip_for(self, index: int) -> str:
         if not 0 <= index < len(self._entries):
             return ""
         entry = self._entries[index]
-        return card_tooltip(entry, self.console_name(entry.console_id))
+        return card_tooltip(entry, self.console_name(entry.console_id), self.state(index))
+
+    def state(self, index: int) -> CardState:
+        return self._states.get(entry_key(self._entries[index]), CardState.READY)
 
     def play_enabled(self, index: int) -> bool:
         if not 0 <= index < len(self._entries):
             return False
-        return self._entries[index].console_id in self._configured
+        return not self.state(index).problem and self._entries[index].console_id in self._configured
+
+    def action_text(self, index: int) -> str:
+        """The label of the card's only button."""
+        if self.state(index).problem:
+            return "How to fix"
+        return "Play" if self.play_enabled(index) else "Set up emulator"
+
+    def _run_action(self, index: int) -> None:
+        (self.play_requested if self.play_enabled(index) else self.help_requested).emit(index)
 
     def _content_metrics(self) -> tuple[int, int, int, int]:
         width = max(1, self.viewport().width())
@@ -232,9 +243,8 @@ class CoverGrid(QAbstractScrollArea):
         card = self.card_rect(index)
         if card.isNull():
             return QRect()
-        x = card.x() + (card.width() - PLAY_WIDTH) // 2
-        y = card.y() + CARD_HEIGHT - 12 - PLAY_HEIGHT
-        return QRect(x, y, PLAY_WIDTH, PLAY_HEIGHT)
+        return QRect(card.x() + CARD_MARGIN, card.y() + CARD_HEIGHT - CARD_MARGIN - PLAY_HEIGHT,
+                     card.width() - CARD_MARGIN * 2, PLAY_HEIGHT)
 
     def index_at(self, position: QPoint) -> int | None:
         if not self._entries:
@@ -316,137 +326,112 @@ class CoverGrid(QAbstractScrollArea):
         finally:
             painter.end()
 
+    def _font(self, size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+        font = QFont(self.font())
+        font.setPixelSize(size)
+        font.setWeight(weight)
+        return font
+
+    def _paint_cover(self, painter: QPainter, entry: LibraryEntry, state: CardState, area: QRect) -> None:
+        cover = self.covers.get(entry)
+        if cover is None:
+            initials = "".join(character for character in entry.title if character.isalnum())[:2]
+            muted = state is CardState.FOLDER_UNAVAILABLE
+            tone = COVER_TONES[sum(map(ord, entry.title)) % len(COVER_TONES)]
+            painter.fillRect(area, QColor(COLORS["divider"] if muted else tone))
+            painter.setFont(self._font(32, QFont.Weight.Bold))
+            painter.setPen(QColor(COLORS["secondary"] if muted else COLORS["on_gold"]))
+            painter.drawText(area, Qt.AlignmentFlag.AlignCenter,
+                             initials.title() or console_abbreviation(
+                                 entry.console_id, self.console_name(entry.console_id)))
+            return
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        if state is CardState.FOLDER_UNAVAILABLE:
+            cover = cover.convertToFormat(QImage.Format.Format_Grayscale8)
+        # A square cover would lose half of itself in this wide area, so it is
+        # shown whole over a blurred copy of its own colours.
+        blurred = cover.scaled(6, 6, Qt.AspectRatioMode.IgnoreAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+        painter.drawImage(QRectF(area), blurred, QRectF(1, 1, 4, 4))
+        painter.fillRect(area, QColor(20, 18, 28, 120))
+        box = QRect(0, 0, COVER_BOX, COVER_BOX)
+        box.moveCenter(area.center())
+        painter.save()
+        rounded = QPainterPath()
+        rounded.addRoundedRect(QRectF(box), 8, 8)
+        painter.setClipPath(rounded, Qt.ClipOperation.IntersectClip)
+        painter.drawImage(box, cover)
+        painter.restore()
+
     def _paint_card(self, painter: QPainter, index: int, rect: QRect) -> None:
         entry = self._entries[index]
+        state = self.state(index)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         path = QPainterPath()
         path.addRoundedRect(QRectF(rect), CARD_RADIUS, CARD_RADIUS)
         painter.fillPath(path, QColor(COLORS["panel"]))
+        painter.save()
+        painter.setClipPath(path)
+        self._paint_cover(painter, entry, state, QRect(rect.x(), rect.y(), rect.width(), COVER_HEIGHT))
+        painter.restore()
 
-        if self.hasFocus() and self._selected == index:
-            border = COLORS["turquoise"]
-        elif self._selected == index:
-            border = COLORS["gold"]
-        elif self._hover == index:
-            border = COLORS["outline_raised"]
-        else:
-            border = None
-        if border is not None:
-            pen = QPen(QColor(border), 2)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            inner = QRectF(rect).adjusted(1, 1, -1, -1)
-            painter.drawRoundedRect(inner, CARD_RADIUS - 1, CARD_RADIUS - 1)
-
-        margin = 12
-        cover_rect = QRect(rect.x() + (rect.width() - COVER_BOX) // 2, rect.y() + 12,
-                           COVER_BOX, COVER_BOX)
-        cover = self.covers.get(entry)
-        if cover is not None:
-            cover_path = QPainterPath()
-            cover_path.addRoundedRect(QRectF(cover_rect), 8, 8)
-            painter.save()
-            painter.setClipPath(cover_path)
-            painter.drawImage(cover_rect, cover)
-            painter.restore()
-        else:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(COLORS["raised"]))
-            painter.drawRoundedRect(QRectF(cover_rect), 8, 8)
-            placeholder_font = QFont(self.font())
-            placeholder_font.setPixelSize(20)
-            placeholder_font.setWeight(QFont.Weight.DemiBold)
-            painter.setFont(placeholder_font)
-            painter.setPen(QColor(COLORS["secondary"]))
-            painter.drawText(cover_rect, Qt.AlignmentFlag.AlignCenter,
-                             console_abbreviation(entry.console_id, self.console_name(entry.console_id)))
-
-        title_font = QFont(self.font())
-        title_font.setPixelSize(14)
-        title_font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(title_font)
+        left = rect.x() + CARD_MARGIN
+        width = max(1, rect.width() - CARD_MARGIN * 2)
+        align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        font = self._font(14, QFont.Weight.DemiBold)
+        metrics = QFontMetrics(font)
+        painter.setFont(font)
         painter.setPen(QColor(COLORS["text"]))
-        metrics = QFontMetrics(title_font)
-        title_top = cover_rect.bottom() + 9
-        line_height = metrics.lineSpacing()
-        for line_index, line in enumerate(_wrap_two_lines(entry.title, metrics, rect.width() - margin * 2)):
-            painter.drawText(
-                QRect(rect.x() + margin, title_top + line_index * line_height,
-                      rect.width() - margin * 2, line_height),
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                line,
-            )
+        top = rect.y() + COVER_HEIGHT + 10
+        for line in _wrap_two_lines(entry.title, metrics, width):
+            painter.drawText(QRect(left, top, width, metrics.lineSpacing()), align, line)
+            top += metrics.lineSpacing()
 
-        caption_font = QFont(self.font())
-        caption_font.setPixelSize(12)
-        painter.setFont(caption_font)
+        font = self._font(12)
+        metrics = QFontMetrics(font)
+        painter.setFont(font)
         painter.setPen(QColor(COLORS["secondary"]))
-        caption_metrics = QFontMetrics(caption_font)
-        caption_top = title_top + line_height * 2 + 1
-        caption = caption_metrics.elidedText(
-            card_caption(entry, self.console_name(entry.console_id)),
-            Qt.TextElideMode.ElideRight, rect.width() - margin * 2,
-        )
-        painter.drawText(
-            QRect(rect.x() + margin, caption_top, rect.width() - margin * 2,
-                  caption_metrics.height()),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, caption,
-        )
+        console = f"{console_abbreviation(entry.console_id, self.console_name(entry.console_id))} · "
+        painter.drawText(QRect(left, top, width, metrics.height()), align, console)
+        used = metrics.horizontalAdvance(console)
+        if state.problem:
+            painter.setPen(QColor(COLORS["gold"]))
+        painter.drawText(QRect(left + used, top, max(1, width - used), metrics.height()), align,
+                         metrics.elidedText(card_status(entry, state), Qt.TextElideMode.ElideRight,
+                                            max(1, width - used)))
 
-        bar_top = caption_top + caption_metrics.height() + 5
-        bar_width = max(1, rect.width() - margin * 2)
+        button = self.play_rect(index)
         _, fraction = progress_caption(entry)
-        if fraction is not None:
+        if fraction is not None and not state.problem:
+            bar = QRectF(left, button.y() - 16, width, 6)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(COLORS["track"]))
-            painter.drawRoundedRect(QRectF(rect.x() + margin, bar_top, bar_width, 6), 3, 3)
-            filled = int(round(bar_width * max(0.0, min(1.0, fraction))))
-            if filled > 0:
+            painter.drawRoundedRect(bar, 3, 3)
+            if fraction > 0:
+                bar.setWidth(max(6.0, width * min(1.0, fraction)))
                 painter.setBrush(QColor(COLORS["gold"]))
-                painter.drawRoundedRect(QRectF(rect.x() + margin, bar_top, filled, 6), 3, 3)
+                painter.drawRoundedRect(bar, 3, 3)
 
-        play_enabled = entry.console_id in self._configured
-        play_rect = self.play_rect(index)
-        reason_top = play_rect.y() - 20
-        if not play_enabled:
-            reason_font = QFont(self.font())
-            reason_font.setPixelSize(11)
-            reason_font.setWeight(QFont.Weight.DemiBold)
-            painter.setFont(reason_font)
-            painter.setPen(QColor(COLORS["secondary"]))
-            painter.drawText(
-                QRect(rect.x() + margin, reason_top, rect.width() - margin * 2, 16),
-                Qt.AlignmentFlag.AlignCenter, "No emulator",
-            )
-
-        play_hover = self._hover_play == index and play_enabled
-        painter.setPen(QPen(QColor(COLORS["outline_raised"] if play_enabled else COLORS["divider"]), 2))
-        if not play_enabled:
-            painter.setBrush(QColor(COLORS["panel"]))
-        elif play_hover:
-            painter.setBrush(QColor(COLORS["hover"]))
-        else:
-            painter.setBrush(QColor(COLORS["raised"]))
-        painter.drawRoundedRect(QRectF(play_rect).adjusted(1, 1, -1, -1), 8, 8)
-
-        label_font = QFont(self.font())
-        label_font.setPixelSize(11)
-        label_font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(label_font)
-        painter.setPen(QColor(COLORS["text"] if play_enabled else COLORS["inactive_text"]))
-        label_width = QFontMetrics(label_font).horizontalAdvance("Play")
-        icon_x = play_rect.x() + (play_rect.width() - label_width - 17) // 2
-        center_y = play_rect.y() + play_rect.height() // 2
-        painter.drawText(QRect(icon_x + 17, play_rect.y(), label_width, play_rect.height()),
-                         Qt.AlignmentFlag.AlignVCenter, "Play")
+        play = self.play_enabled(index)
+        hovered = self._hover_play == index
+        tone = ("gold_hover" if hovered else "gold") if play else ("hover" if hovered else "raised")
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(COLORS["gold"] if play_enabled else COLORS["inactive_text"]))
-        painter.drawPolygon(QPolygonF([
-            QPoint(icon_x, center_y - 6),
-            QPoint(icon_x + 9, center_y),
-            QPoint(icon_x, center_y + 6),
-        ]))
+        painter.setBrush(QColor(COLORS[tone]))
+        painter.drawRoundedRect(QRectF(button), 8, 8)
+        painter.setFont(self._font(14, QFont.Weight.DemiBold))
+        painter.setPen(QColor(COLORS["on_gold" if play else "text"]))
+        painter.drawText(button, Qt.AlignmentFlag.AlignCenter, self.action_text(index))
+
+        border = None
+        if self._selected == index:
+            border = "turquoise" if self.hasFocus() else "gold"
+        elif self._hover == index:
+            border = "outline_raised"
+        if border is not None:
+            painter.setPen(QPen(QColor(COLORS[border]), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), CARD_RADIUS - 1, CARD_RADIUS - 1)
         painter.restore()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -462,8 +447,7 @@ class CoverGrid(QAbstractScrollArea):
             self.select(index)
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             if self.hit_kind(position, index) == "play":
-                if self.play_enabled(index):
-                    self.play_requested.emit(index)
+                self._run_action(index)
                 event.accept()
                 return
             if self._entries[index].game is not None:
@@ -554,7 +538,7 @@ class CoverGrid(QAbstractScrollArea):
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.select(current)
             if key == Qt.Key.Key_Space:
-                self.play_requested.emit(current)
+                self._run_action(current)
             else:
                 self.activated.emit(current)
             event.accept()

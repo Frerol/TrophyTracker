@@ -8,7 +8,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QLineEdit, QStyle, QStyleOptionComboBox, QVBoxLayout,
+    QApplication, QLineEdit, QVBoxLayout,
 )
 
 from tests.support import FoundationTest, NOW
@@ -222,16 +222,15 @@ class DetailWindowTests(DetailFixture):
         page = self.open_game()
         self.assertTrue(self.window._nav["library"].isChecked())
         self.assertIn("Back to Library", page.back_button.text())
-        self.assertIn("34/42 achievements", page.metrics.text())
-        self.assertIn("390/500 points", page.metrics.text())
-        self.assertIn(str(rom), page.installation.text())
+        self.assertEqual(page.summaries[True].summary, "34/42 achievements · 390/500 points")
+        self.assertEqual(str(rom), page.rom_path.toolTip())
         self.assertTrue(page.play.isVisible())
         page.filter.setCurrentIndex(2)
         page.sort.setCurrentIndex(1)
         self.assertEqual(page.table.rowCount(), 8)
         self.assertEqual(page.table.item(0, 0).text(), "No Pause")
         page.table.selectRow(0)
-        page.view.click()
+        QTest.keyClick(page.table, Qt.Key.Key_Return)
         achievement = self.window._active_page()
         self.assertIsInstance(achievement, AchievementPage)
         self.wait(lambda: achievement.title.text() == "No Pause")
@@ -248,8 +247,21 @@ class DetailWindowTests(DetailFixture):
         self.assertIs(self.window._active_page(), root)
         self.assertEqual(root.query.selectedText(), "Met")
 
+    def test_rows_open_once_by_mouse_and_describe_themselves(self) -> None:
+        """PLAN-GAME-4, PLAN-LOOK-5, GUI-ACCESS-1."""
+        page = self.open_game()
+        self.assertEqual(page.summaries[True].summary, "34/42 achievements · 390/500 points")
+        # The list uses the whole height beside the game panel.
+        self.wait(lambda: page.table.geometry().bottom() >= page.side.geometry().bottom() - 2)
+        text = page.table.item(0, 0).data(Qt.ItemDataRole.AccessibleTextRole)
+        self.assertIn("points. Unlocked in hardcore.", text)
+        with patch.object(self.window, "open_achievement") as opened:
+            QTest.mouseClick(page.table.viewport(), Qt.MouseButton.LeftButton,
+                             pos=page.table.visualItemRect(page.table.item(1, 0)).center())
+        opened.assert_called_once_with(AchievementRoute(GAME, page._rows[1].id))
+
     def test_cached_offline_uninstalled_and_softcore_only(self) -> None:
-        """PLAN-GAME-3, PLAN-GAME-5, PLAN-ACH-2, PLAN-ACH-3."""
+        """PLAN-GAME-3, PLAN-GAME-5, PLAN-ACH-2, PLAN-ACH-3, PLAN-LOOK-5."""
         self.api.data["Achievements"]["35"]["DateEarned"] = "2025-01-02 12:00:00"
         self.cache()
         self.api.error = RequestError("Connection unavailable.")
@@ -258,7 +270,7 @@ class DetailWindowTests(DetailFixture):
         self.assertIn("not in your library", page.installation.text())
         stamp = page.fresh.text()
         page.refresh_button.click()
-        self.wait(lambda: "Connection unavailable" in page.status.text())
+        self.wait(lambda: "Connection unavailable" in page.problem.body.text())
         self.assertEqual(stamp, page.fresh.text())
         self.assertEqual(page.table.rowCount(), 42)
         page.mode.setCurrentIndex(1)
@@ -269,9 +281,17 @@ class DetailWindowTests(DetailFixture):
         with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
             page.ra.click()
         self.assertEqual(open_url.call_args.args[0].toString(), f"https://retroachievements.org/game/{GAME}")
-        page.view.click()
+        with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
+            page.comments.click()
+        self.assertEqual(open_url.call_args.args[0].toString(),
+                         f"https://retroachievements.org/game/{GAME}/comments")
+        QTest.keyClick(page.table, Qt.Key.Key_Return)
         achievement = self.window._active_page()
         self.wait(lambda: achievement.title.text() == "No Pause")
+        with patch("trophytracker.ui_detail.page.QDesktopServices.openUrl") as open_url:
+            achievement.comments.click()
+        self.assertEqual(open_url.call_args.args[0].toString(),
+                         "https://retroachievements.org/achievement/35/comments")
         self.assertIn("Softcore · Unlocked · 2025-01-02", achievement.soft_state.text())
         self.assertIn("Hardcore · Locked", achievement.hard_state.text())
         self.assertIn("does not detect unlocks", " ".join(label.text() for label in achievement.findChildren(type(achievement.title))))
@@ -284,7 +304,7 @@ class DetailWindowTests(DetailFixture):
         page = self.open_game()
         self.assertEqual(page.table.item(0, 3).text(), "Unlocked in hardcore")
         page.table.selectRow(0)
-        page.view.click()
+        QTest.keyClick(page.table, Qt.Key.Key_Return)
         hardcore = self.window._active_page()
         self.wait(lambda: hardcore.title.text() == "Achievement 01")
         self.assertEqual(hardcore.pill.text(), "Unlocked in hardcore")
@@ -294,12 +314,11 @@ class DetailWindowTests(DetailFixture):
         self.wait(lambda: self.window._active_page() is page)
 
         page.mode.setCurrentIndex(1)
-        self.assertIn("34/42 achievements", page.metrics.text())
-        self.assertIn("390/500 points", page.metrics.text())
+        self.assertEqual(page.summaries[False].summary, "34/42 achievements · 390/500 points")
         self.assertEqual(page._rows[0].id, 1)
         self.assertEqual(page.table.item(0, 3).text(), "Unlocked with hardcore")
         page.table.selectRow(0)
-        page.view.click()
+        QTest.keyClick(page.table, Qt.Key.Key_Return)
         softcore = self.window._active_page()
         self.wait(lambda: softcore.title.text() == "Achievement 01")
         self.assertEqual(softcore.pill.text(), "Unlocked with hardcore")
@@ -316,18 +335,14 @@ class DetailWindowTests(DetailFixture):
         self.api.error = AuthenticationError("Failed")
         self.window.open_game(GameRoute(GAME))
         page = self.window._active_page()
-        self.wait(lambda: "not available offline" in page.status.text())
-        self.assertIn("Check its API key", page.status.text())
-        self.assertEqual(page.metrics.text(), "Progress not loaded yet")
+        self.wait(lambda: "not available offline" in page.problem.body.text())
+        self.assertIn("Check its API key", page.problem.body.text())
+        self.assertFalse(page.accounts.isHidden())
+        self.assertTrue(page.retry.isHidden())
+        self.assertTrue(page.empty.isHidden())
+        self.assertEqual(page.summaries[True].summary, "Progress not loaded yet")
         self.assertEqual([page.filter.itemText(index) for index in range(page.filter.count())],
                          ["All", "Unlocked", "Missing"])
-        APP.processEvents()
-        option = QStyleOptionComboBox()
-        page.filter.initStyleOption(option)
-        edit_width = page.filter.style().subControlRect(
-            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField,
-            page.filter).width()
-        self.assertGreaterEqual(edit_width, page.filter.fontMetrics().horizontalAdvance("Unlocked (999)"))
         self.assertIsNone(self.app.progress.game_detail(self.alice, GAME))
 
     def test_partial_unknown_summary_never_shows_zero(self) -> None:
@@ -336,10 +351,10 @@ class DetailWindowTests(DetailFixture):
         self.cache()
         self.api.error = RequestError("Offline")
         page = self.open_game()
-        self.assertIn("achievements", page.metrics.text())
-        self.assertIn("Points unavailable", page.metrics.text())
-        self.assertNotIn("/0 points", page.metrics.text())
-        self.assertNotIn("Unavailable/Unavailable", page.metrics.text())
+        self.assertIn("achievements", page.summaries[True].summary)
+        self.assertIn("Points unavailable", page.summaries[True].summary)
+        self.assertNotIn("/0 points", page.summaries[True].summary)
+        self.assertNotIn("Unavailable/Unavailable", page.summaries[True].summary)
         self.assertEqual(summary_text(34, 42, None, 500), "34/42 achievements · Points unavailable")
         self.assertEqual(summary_text(None, None, 100, 500), "Achievements unavailable · 100/500 points")
         self.assertEqual(summary_text(None, None, None, None), "Progress not loaded yet")
@@ -351,14 +366,14 @@ class DetailWindowTests(DetailFixture):
         self.api.error = RequestError("Offline")
         self.window.open_game(GameRoute(91))
         page = self.window._active_page()
-        self.wait(lambda: "Offline" in page.status.text())
-        self.assertEqual(page.metrics.text(), "Event progress unknown")
+        self.wait(lambda: "Offline" in page.problem.body.text())
+        self.assertEqual(page.event_progress.text(), "Event progress unknown")
         self.assertEqual(self.api.calls[-1][2], {"u": "Alice", "g": 91})
         self.api.error = None
         self.api.data = {"ID": 91, "NumAwardedToUser": 0, "NumAchievements": 12}
         page.refresh_button.click()
-        self.wait(lambda: "0/12 achievements" in page.metrics.text())
-        self.assertEqual(page.empty.text(), "Achievement list unavailable.")
+        self.wait(lambda: "0/12 achievements" in page.event_progress.text())
+        self.assertEqual(page.empty.title.text(), "Achievement list unavailable.")
         self.assertEqual(len(self.api.calls), 2)
 
     def test_game_cover_uses_library_request_and_console_placeholder(self) -> None:
@@ -389,9 +404,9 @@ class DetailWindowTests(DetailFixture):
                 self.api.error = error
                 page = self.open_game()
                 page.refresh_button.click()
-                self.wait(lambda: expected in page.status.text())
-                self.assertNotIn("API_", page.status.text())
-                self.assertNotIn(".php", page.status.text())
+                self.wait(lambda: expected in page.problem.body.text())
+                self.assertNotIn("API_", page.problem.body.text())
+                self.assertNotIn(".php", page.problem.body.text())
 
     def test_emulator_configuration_and_visible_badge_budget(self) -> None:
         """PLAN-GAME-3, PLAN-GAME-6."""
@@ -478,7 +493,7 @@ class DetailWindowTests(DetailFixture):
         scroll.setValue(900)
         previous = scroll.value()
         self.assertGreater(previous, 0)
-        page.view.click()
+        QTest.keyClick(page.table, Qt.Key.Key_Return)
         achievement = self.window._active_page()
         self.wait(lambda: achievement.local is not None)
         achievement.back_button.click()

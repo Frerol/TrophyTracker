@@ -11,9 +11,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QLabel, QMessageBox
 
 from trophytracker.artwork import ArtworkImage
-from trophytracker.domain import EmulatorConfig, LibraryStatus
+from trophytracker.domain import EmulatorConfig
 from trophytracker.errors import LaunchError, ValidationError
 from trophytracker.ui_library import create_folders_dialog
+from trophytracker.ui_library.states import CardState, LibraryFilter
 from .support import LibraryGuiCase, pump
 
 
@@ -30,9 +31,9 @@ class PageDisplayTests(LibraryGuiCase):
         self.assertEqual(self.page.title_label.text(), "Library")
         self.assertEqual(self.page.count_label.text(), "13 local ROMs indexed")
         self.assertEqual(self.page.grid.columns, 3)
-        self.assertEqual(self.page.search.width(), 300)
+        self.assertEqual(self.page.search.width(), 200)
         self.assertEqual([chip.text() for chip in self.page.chips.values()],
-                         ["All", "In progress", "Mastered", "Unmatched"])
+                         ["All", "In progress", "Mastered", "No achievements", "With problems 13"])
         self.assertTrue(any("does not move" in widget.text()
                             for widget in self.page.findChildren(QLabel)))
         self.assertEqual([action.text() for action in self.page.scan_menu.actions()
@@ -112,16 +113,16 @@ class PageDisplayTests(LibraryGuiCase):
                  for i in range(self.page.system_combo.count())]
         self.assertEqual(items, ["All systems", "Game Boy Advance", "Super Nintendo"])
 
-        self.page.chips[LibraryStatus.IN_PROGRESS].click()
+        self.page.chips[LibraryFilter.IN_PROGRESS].click()
         self.poll(lambda: [entry.title for entry in self.page.grid.entries] == ["Green Orbit"])
         # A 12/12 completed game is not in progress; mastered is separate.
-        self.page.chips[LibraryStatus.MASTERED].click()
+        self.page.chips[LibraryFilter.MASTERED].click()
         self.poll(lambda: [entry.title for entry in self.page.grid.entries]
                   == ["Mastered Quest"])
-        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.page.chips[LibraryFilter.PROBLEMS].click()
         self.poll(lambda: [entry.title for entry in self.page.grid.entries]
                   == ["Blue Comet", "Star"])
-        self.page.chips[LibraryStatus.ALL].click()
+        self.page.chips[LibraryFilter.ALL].click()
         self.poll(lambda: len(self.page.grid.entries) == 5)
 
         self.page.system_combo.setCurrentIndex(self.page.system_combo.findData(3))
@@ -141,7 +142,7 @@ class PageDisplayTests(LibraryGuiCase):
         self.poll(lambda: self.window.display().account is not None
                   and self.window.display().account.id == self.bob.id)
         self.assertEqual(self.page.search.text(), "")
-        self.assertTrue(self.page.chips[LibraryStatus.ALL].isChecked())
+        self.assertTrue(self.page.chips[LibraryFilter.ALL].isChecked())
         self.assertIsNone(self.page.system_combo.currentData())
         self.window._select_account(self.alice.id)
         self.poll(lambda: self.window.display().account is not None
@@ -149,18 +150,20 @@ class PageDisplayTests(LibraryGuiCase):
         self.load_library_for(self.alice.id)
         self.poll(lambda: len(self.page.grid.entries) == 5)
 
-    def test_library_8_unmatched_empty_message_all_matched(self) -> None:
-        """GUI-LIB-8, GUI-LIB-7: Unmatched empty state says all local ROMs match."""
+    def test_library_8_no_problems_message(self) -> None:
+        """GUI-LIB-8, PLAN-LOOK-4, PLAN-LOOK-8: With problems says when there are none."""
         self.add_console(5, "Game Boy Advance")
         self.add_game(1, 5, "Matched Game")
         self.add_copy("only.gba", 5, digest="aa", game_id=1)
         self.add_completion(1, 0, 12)
         self.load_library()
-        from trophytracker.domain import LibraryStatus as Status
-        self.page.chips[Status.UNMATCHED].click()
-        self.poll(lambda: "all local ROMs are matched" in self.page.empty_label.text())
+        self.page.chips[LibraryFilter.PROBLEMS].click()
+        self.poll(lambda: self.page.empty_message.title.text() == "No problems found")
         self.assertTrue(self.page.hint_panel.isHidden())
         self.assertEqual(self.page.count_label.text(), "1 local ROM indexed")
+        self.page.clear_filters_button.click()
+        self.poll(lambda: len(self.page.grid.entries) == 1)
+        self.assertTrue(self.page.chips[LibraryFilter.ALL].isChecked())
 
     def test_library_9_12_cover_requests_only_painted_and_retry_after_30s(self) -> None:
         """GUI-LIB-12: painted cards request covers and failures retry after 30 seconds."""
@@ -236,6 +239,94 @@ class PageDisplayTests(LibraryGuiCase):
             self.poll(lambda: len(self.artwork.choose_calls) == 1)
         self.assertEqual(self.artwork.choose_calls[0], (self.alice.id, copy.id, good))
         self.poll(lambda: copy.id in self.artwork.invalidated)
+
+
+class CardProblemTests(LibraryGuiCase):
+    def setUp(self) -> None:
+        super().setUp()
+        for console_id, name in ((5, "Game Boy Advance"), (12, "PlayStation"), (7, "NES")):
+            self.add_console(console_id, name)
+            self.configure_emulator(console_id)
+
+    def index(self, title: str) -> int:
+        return [entry.title for entry in self.page.grid.entries].index(title)
+
+    def test_look_4_disconnected_folder_keeps_games_without_play(self) -> None:
+        """PLAN-LOOK-4, PLAN-LOOK-8: Alice's PlayStation drive is disconnected, then returns."""
+        self.add_game(1, 12, "Midnight Tram")
+        self.add_game(2, 5, "Orbit")
+        drive = self.root / "roms" / "drive"
+        copy = self.add_copy("drive/Midnight Tram.chd", 12, digest="a1", game_id=1)
+        self.foundation.roms.save_folder(self.alice.id, drive, 12)
+        self.add_copy("Orbit.gba", 5, digest="a2", game_id=2)
+        away = self.root / "away"
+        drive.rename(away)
+        self.load_library()
+        grid = self.page.grid
+        self.assertEqual([entry.title for entry in grid.entries], ["Midnight Tram", "Orbit"])
+        self.assertEqual([grid.state(0), grid.state(1)], [CardState.FOLDER_UNAVAILABLE, CardState.READY])
+        self.assertIn("Folder unavailable", grid.accessible_text(0))
+        self.assertEqual([grid.action_text(0), grid.action_text(1)], ["How to fix", "Play"])
+        self.assertFalse(self.page.build_context_menu(0).actions()[0].isEnabled())
+        self.assertEqual(self.page.chips[LibraryFilter.PROBLEMS].text(), "With problems 1")
+
+        # An empty mount folder is a disconnected drive too.
+        drive.mkdir()
+        self.page.refresh()
+        self.poll(lambda: not self.window._dispatcher._pending)
+        self.assertEqual(grid.state(0), CardState.FOLDER_UNAVAILABLE)
+        drive.rmdir()
+
+        grid.select(0)
+        grid.setFocus()
+        QTest.keyClick(grid, Qt.Key.Key_Space)
+        dialog = self.page._help_dialog
+        self.assertEqual(dialog.message.title.text(), "Folder unavailable")
+        self.assertIn(str(drive), dialog.message.body.text())
+        self.assertIn("1 game from it stays in your library", dialog.message.body.text())
+        self.assertEqual(dialog.detail.toolTip(), str(copy.path))
+        self.assertEqual(self.launch.play_game_calls, [])
+        away.rename(drive)
+        dialog.buttons["Check again"].click()
+        self.poll(lambda: grid.state(0) is CardState.READY)
+        self.assertEqual(grid.action_text(0), "Play")
+        self.assertEqual(self.page.chips[LibraryFilter.PROBLEMS].text(), "With problems")
+
+    def test_look_4_unrecognized_and_without_achievements(self) -> None:
+        """PLAN-LOOK-4: another version of a known title is a problem; an unknown title plays."""
+        self.add_game(1, 5, "Tidal Creatures | Tidal Beasts")
+        self.foundation.catalog.replace_hashes(1, ("known",), datetime.now(UTC))
+        self.add_copy("Tidal Beasts (Europe).gba", 5, digest="b1")
+        self.add_copy("Homemade Demo.gba", 5, digest="b2")
+        self.add_copy("Not Fetched.nes", 7, digest="b3")
+        self.add_copy("No Hash.gba", 5)
+        self.load_library()
+        grid = self.page.grid
+        states = {entry.title: grid.state(index) for index, entry in enumerate(grid.entries)}
+        self.assertEqual(states, {
+            "Homemade Demo": CardState.NO_ACHIEVEMENTS, "No Hash": CardState.UNRECOGNIZED,
+            "Not Fetched": CardState.UNRECOGNIZED, "Tidal Beasts": CardState.UNRECOGNIZED,
+        })
+        demo = self.index("Homemade Demo")
+        self.assertEqual(grid.action_text(demo), "Play")
+        self.assertIn("No achievements found", grid.accessible_text(demo))
+        for title, expected in (("Tidal Beasts", ["Match to game", "Play anyway"]),
+                                ("Not Fetched", ["Fetch catalog hashes", "Match to game", "Play anyway"]),
+                                ("No Hash", ["Verify hashes", "Match to game", "Play anyway"])):
+            with self.subTest(title):
+                self.page._show_help(self.index(title))
+                self.assertEqual(list(self.page._help_dialog.buttons), expected)
+                self.page._help_dialog.reject()
+        self.page._show_help(self.index("Tidal Beasts"))
+        self.page._help_dialog.buttons["Play anyway"].click()
+        self.poll(lambda: len(self.launch.play_copy_calls) == 1)
+
+        self.page.chips[LibraryFilter.NO_ACHIEVEMENTS].click()
+        self.poll(lambda: [entry.title for entry in grid.entries] == ["Homemade Demo"])
+        self.page.chips[LibraryFilter.PROBLEMS].click()
+        self.poll(lambda: len(grid.entries) == 3)
+        self.page.search.setText("tidal")
+        self.poll(lambda: [entry.title for entry in grid.entries] == ["Tidal Beasts"])
 
 
 class PlayAndContextTests(LibraryGuiCase):

@@ -18,8 +18,8 @@ the emulators you already use.
 ![Systems in Settings: one card per console with its emulator and ROM folders](docs/images/systems.png)
 
 *The games and progress in these screenshots are invented. A new look is being
-applied: Home and Settings already have it, and Library and the game screens are
-next.*
+applied: Home, Settings, Library and the game screens already have it, and Lists
+and the catalog are next.*
 
 ## Features
 

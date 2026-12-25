@@ -33,10 +33,10 @@ machine, and the Android companion starts only after desktop 1.0.
 
 - [x] Shared components, sidebar and Home (PLAN-LOOK-2 and PLAN-LOOK-3)
 - [x] Settings with console icons (PLAN-LOOK-6 and PLAN-LOOK-7)
-- [ ] Library, game and achievement screens (PLAN-LOOK-4 and PLAN-LOOK-5)
+- [x] Library, game and achievement screens (PLAN-LOOK-4 and PLAN-LOOK-5)
 - [ ] The remaining screens, such as Lists and the catalog (PLAN-LOOK-1)
-- [ ] Shared messages for errors and empty screens (PLAN-LOOK-8): in use on Home
-  and Settings
+- [ ] Shared messages for errors and empty screens (PLAN-LOOK-8): in use on Home,
+  Settings, Library and the game and achievement screens
 - [ ] First-run setup (PLAN-LOOK-9)
 - [x] Record play sessions (PLAN-SESSION-1)
 
