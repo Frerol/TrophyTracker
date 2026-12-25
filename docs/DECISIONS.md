@@ -51,6 +51,13 @@
   a sanitized database only. Old stock lists found in a source are imported as
   ordinary lists. Ambiguous duplicate usernames reject the source. The importer
   retains target IDs and preserves its existing credentials when merging.
+- PLAN-SAFE-2 safety copies are verified SQLite snapshots in
+  `backups/pre-restore/`, with unique `.db` filenames. Upgrade retention looks
+  only at files directly in `backups/`. The rebuilt window shows the copy's
+  path in a restore result dialog. The restore uses SQLite's destination
+  transaction with full synchronization and leaves journal and WAL recovery
+  to SQLite. [SQLite Online Backup API](https://www.sqlite.org/c3ref/backup_finish.html)
+  [SQLite synchronous settings](https://www.sqlite.org/pragma.html#pragma_synchronous)
 - Catalog match and search are disk-backed. Explorer and Library share
   `Progress unavailable` for unknown progress and use combined counts on
   baseline cards. Explicit single-file scan goes straight to the console and
@@ -83,3 +90,10 @@
   mGBA for Game Boy Advance, and Genesis Plus GX for Mega Drive/Genesis. A
   single match is always preselected; other multiple matches are left to the
   user.
+- PLAN-SAFE-1: Settings shows one inline notice naming every account whose key
+  is still held in the database fallback, says that local backups can contain
+  the key, and offers a single Try the Vault Again control that runs the
+  existing `Accounts.reconcile()` in the background. The fallback condition is
+  exposed as the boolean `Account.key_in_fallback`; no API returns the key for
+  the notice. A failed retry keeps the notice with an inline failure message
+  until a later retry moves the key or the affected accounts change.

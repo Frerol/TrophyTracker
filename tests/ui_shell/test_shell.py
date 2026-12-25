@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox, QWidget
 
+from trophytracker.accounts import VAULT_SERVICE
 from trophytracker.domain import Console, EmulatorConfig
 from trophytracker.foundation import open_foundation
 from trophytracker.jobs import JobProgress
@@ -26,14 +27,22 @@ from trophytracker.ui_shell.window import MainWindow, WindowState
 class FakeVault:
     def __init__(self):
         self.keys = {}
+        self.fail = False
+
+    def _check(self):
+        if self.fail:
+            raise RuntimeError("vault unavailable")
 
     def get(self, service, username):
+        self._check()
         return self.keys.get((service, username))
 
     def set(self, service, username, key):
+        self._check()
         self.keys[service, username] = key
 
     def delete(self, service, username):
+        self._check()
         self.keys.pop((service, username), None)
 
 
@@ -76,7 +85,8 @@ class ShellTests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.foundation = open_foundation(AppPaths(self.root), vault=FakeVault())
+        self.vault = FakeVault()
+        self.foundation = open_foundation(AppPaths(self.root), vault=self.vault)
         self.accounts = self.foundation.accounts
         self.alice = self.accounts.save("Alice", "fake-alice")
         self.bob = self.accounts.save("Bob", "fake-bob")
@@ -119,6 +129,32 @@ class ShellTests(unittest.TestCase):
         self.poll(lambda: self.settings.accounts.count() == len(self.accounts.all()))
         self.poll(lambda: self.settings.emulators.console.count() == 2)
         self.poll(lambda: self.window._dispatcher.idle)
+
+    def test_settings_describes_backup_and_restore_coverage(self):
+        """PLAN-SAFE-2 and PLAN-SAFE-3 describe the safety copy and cover exclusion."""
+        from PySide6.QtWidgets import QFileDialog
+
+        backup = self.foundation.paths.backups / "backup.db"
+        transfer = SimpleNamespace(backup=lambda: backup)
+        settings = self.settings
+        covers = "Covers you chose are not included"
+        with patch.object(settings, "_services", SimpleNamespace(transfer=transfer)):
+            settings._backup()
+            self.assertIn(covers, settings.account_status.text())
+            self.poll(lambda: str(backup) in settings.account_status.text())
+            self.assertIn(covers, settings.account_status.text())
+
+        selections = []
+        settings.set_restore_handler(selections.append)
+        with (
+            patch.object(QFileDialog, "getOpenFileName", return_value=(str(backup), "")),
+            patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as question,
+        ):
+            settings._restore_backup()
+        message = question.call_args.args[2]
+        self.assertIn("A safety copy of the current database is made automatically", message)
+        self.assertIn(covers, message)
+        self.assertEqual(selections, [backup])
 
     def test_navigation_and_details_preserve_page_state(self):
         """GUI-SHELL-1–7, GUI-ACCESS-1–2."""
@@ -217,6 +253,110 @@ class ShellTests(unittest.TestCase):
         with patch.object(QMessageBox, "warning") as warning:
             self.settings.save_account.click()
             self.assertIn("both required", warning.call_args.args[2])
+
+    def test_fallback_notice_updates_on_save_retry_and_remove(self):
+        """PLAN-SAFE-1, PLAN-SET-1, DATA-42, DATA-45, DATA-46, DATA-49."""
+        self.settings_ready()
+        self.assertTrue(self.settings.fallback_notice.isHidden())
+        self.vault.fail = True
+        self.settings.username.setText("Charlie")
+        self.settings.key.setText("fallback-secret-9876")
+        with patch.object(QMessageBox, "warning") as warning:
+            self.settings.save_account.click()
+            self.poll(lambda: self.settings.accounts.count() == 3)
+            self.poll(lambda: not self.settings.fallback_notice.isHidden())
+            self.assertFalse(warning.called, warning.call_args)
+        message = self.settings.fallback_message.text()
+        self.assertIn("Charlie", message)
+        self.assertIn("API key", message)
+        self.assertIn("local backups can contain", message)
+        self.assertNotIn("fallback-secret", message)
+        charlie = next(account for account in self.accounts.all()
+                       if account.username == "Charlie")
+        self.assertTrue(charlie.key_in_fallback)
+        self.assertNotIn("fallback-secret", repr(charlie))
+
+        self.settings.retry_vault.click()
+        self.poll(lambda: self.settings.retry_vault.isEnabled() and
+                  "retry could not" in self.settings.fallback_status.text())
+        self.assertFalse(self.settings.fallback_notice.isHidden())
+        self.assertIn("local backups can still contain",
+                      self.settings.fallback_status.text())
+        self.assertTrue(self.accounts.get(charlie.id).key_in_fallback)
+
+        self.vault.fail = False
+        self.settings.retry_vault.click()
+        self.poll(lambda: self.settings.fallback_notice.isHidden())
+        self.assertEqual(self.vault.keys[VAULT_SERVICE, "Charlie"], "fallback-secret-9876")
+        self.assertFalse(self.accounts.get(charlie.id).key_in_fallback)
+
+        self.vault.fail = True
+        self.settings.username.setText("Dana")
+        self.settings.key.setText("fallback-dana-secret")
+        with patch.object(QMessageBox, "warning") as warning:
+            self.settings.save_account.click()
+            self.poll(lambda: self.settings.accounts.count() == 4)
+            self.poll(lambda: not self.settings.fallback_notice.isHidden())
+            self.assertFalse(warning.called, warning.call_args)
+        self.assertIn("Dana", self.settings.fallback_message.text())
+        row = next(index for index in range(self.settings.accounts.count())
+                   if self.settings.accounts.item(index).text().startswith("Dana"))
+        self.settings.accounts.setCurrentRow(row)
+        with (
+            patch.object(QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.Yes) as confirm,
+            patch.object(QMessageBox, "warning") as warning,
+        ):
+            self.settings.remove.click()
+            self.poll(lambda: self.settings.accounts.count() == 3)
+            self.poll(lambda: self.settings.fallback_notice.isHidden())
+            self.assertFalse(warning.called, warning.call_args)
+        self.assertTrue(confirm.called)
+        self.assertNotIn("Dana", self.settings.fallback_message.text())
+
+    def test_fallback_notice_survives_restart_and_retries_in_background(self):
+        """PLAN-SAFE-1, DATA-43, DATA-45, DATA-46."""
+        self.settings_ready()
+        self.assertTrue(self.settings.fallback_notice.isHidden())
+        self.vault.fail = True
+        charlie = self.accounts.save("Charlie", "fallback-restart-secret")
+        self.assertTrue(charlie.key_in_fallback)
+        self.close_window(self.window)
+
+        reopened = open_foundation(AppPaths(self.root), vault=self.vault)
+        self.assertTrue(reopened.accounts.get(charlie.id).key_in_fallback)
+        self.services = Services(reopened, None, self.services.sync, None,
+                                 self.services.launch, None)
+        self.home, self.library, self.lists = TestPage(), TestPage(), TestPage()
+        self.window = self.make_window()
+        self.settings = self.window._pages["settings"]
+        self.settings_ready()
+        self.poll(lambda: not self.settings.fallback_notice.isHidden())
+        self.assertIn("Charlie", self.settings.fallback_message.text())
+
+        started, release = Event(), Event()
+        self.addCleanup(release.set)
+        worker = []
+        original = reopened.accounts.reconcile
+
+        def reconcile():
+            worker.append(get_ident())
+            started.set()
+            release.wait()
+            return original()
+
+        self.vault.fail = False
+        with patch.object(reopened.accounts, "reconcile", side_effect=reconcile):
+            self.settings.retry_vault.click()
+            self.poll(started.is_set)
+            self.assertFalse(self.settings.retry_vault.isEnabled())
+            self.assertFalse(self.settings.fallback_notice.isHidden())
+            release.set()
+            self.poll(lambda: self.settings.fallback_notice.isHidden())
+        self.assertEqual(len(worker), 1)
+        self.assertNotEqual(worker[0], self.ui_thread)
+        self.assertEqual(self.vault.keys[VAULT_SERVICE, "Charlie"],
+                         "fallback-restart-secret")
 
     def test_removal_counts_and_cancel_default(self):
         """GUI-SET-3, GUI-ACCT-6, DATA-35 errata."""
@@ -528,16 +668,19 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(icon.pixmap(32).toImage().pixelColor(16, 16), QColor("gold"))
 
     def test_application_restores_offline_before_rebuilding_pages(self):
-        """GUI-WIN-3 and DATA-74–76 at the shell integration boundary."""
+        """PLAN-SAFE-2, GUI-WIN-3 and DATA-74–76 show the result on a rebuilt window."""
         from PySide6.QtCore import QTimer
+        from trophytracker.errors import StorageError
         from trophytracker.ui_shell import application
 
         self.close_window(self.window)
         events = []
         paths = AppPaths(self.root)
-        restore_source = self.root / "restore.db"
+        restore_source = paths.backups / "restore.db"
+        safety_copy = paths.backups / "pre-restore" / "safety copy.db"
         vault = FakeVault()
         self.addCleanup(self.app.setQuitOnLastWindowClosed, False)
+        problem = "Restore stopped because a verified safety copy could not be saved."
 
         def prepare(app_paths):
             events.append(("prepare", get_ident()))
@@ -547,6 +690,13 @@ class ShellTests(unittest.TestCase):
 
         def restore(source, target):
             events.append(("restore", get_ident(), source, target))
+            if safety_copy_failed:
+                raise StorageError(problem)
+            return safety_copy
+
+        def notice(window, title, message):
+            self.assertTrue(window.isVisible())
+            events.append(("notice", get_ident(), window.services.foundation.jobs, title, message))
 
         def pages(services, shell):
             events.append(("pages", get_ident(), services.foundation.jobs))
@@ -567,14 +717,31 @@ class ShellTests(unittest.TestCase):
             patch.object(application, "apply_theme"),
             patch.object(application, "_pages", side_effect=pages),
             patch("trophytracker.transfer.restore_offline", side_effect=restore),
+            patch.object(QMessageBox, "information", side_effect=notice) as information,
+            patch.object(QMessageBox, "warning", side_effect=notice) as warning,
         ):
-            self.assertEqual(application.run([]), 0)
-        self.assertEqual([event[0] for event in events], ["prepare", "pages", "restore", "prepare", "pages"])
-        self.assertEqual(events[2][2:], (restore_source, paths.database))
-        self.assertNotEqual(events[0][1], self.ui_thread)
-        self.assertNotEqual(events[2][1], self.ui_thread)
-        self.assertIsNot(events[1][2], events[4][2])
-        self.assertFalse((self.root / ".trophytracker.lock").exists())
+            for safety_copy_failed in (False, True):
+                with self.subTest(safety_copy_failed=safety_copy_failed):
+                    events.clear()
+                    information.reset_mock()
+                    warning.reset_mock()
+                    self.assertEqual(application.run([]), 0)
+                    self.assertEqual([event[0] for event in events],
+                                     ["prepare", "pages", "restore", "prepare", "pages", "notice"])
+                    self.assertEqual(events[2][2:], (restore_source, paths.database))
+                    self.assertNotEqual(events[0][1], self.ui_thread)
+                    self.assertNotEqual(events[2][1], self.ui_thread)
+                    self.assertIsNot(events[1][2], events[4][2])
+                    self.assertIs(events[4][2], events[5][2])
+                    self.assertFalse((self.root / ".trophytracker.lock").exists())
+                    if safety_copy_failed:
+                        warning.assert_called_once()
+                        information.assert_not_called()
+                        self.assertIn(problem, events[5][4])
+                    else:
+                        information.assert_called_once()
+                        warning.assert_not_called()
+                        self.assertEqual(Path(events[5][4].splitlines()[1]), safety_copy)
 
     def test_startup_keeps_old_storage_byte_identical(self):
         """DATA-20–22, DATA-41 and LEGACY-1/11 under the storage and vault erratum."""

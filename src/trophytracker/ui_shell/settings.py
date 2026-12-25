@@ -30,6 +30,7 @@ class Settings(Page):
         self._accounts_request = 0
         self._profile_job: int | None = None
         self._restore: Callable[[Path], None] | None = None
+        self._vault_retry_pending = False
         self.setProperty("role", "page")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -77,6 +78,21 @@ class Settings(Page):
         self.accounts.setAccessibleName("Saved accounts")
         self.accounts.setMaximumHeight(145)
         layout.addWidget(self.accounts)
+        self.fallback_notice = Panel()
+        fallback_layout = QVBoxLayout(self.fallback_notice)
+        self.fallback_message = label("")
+        self.fallback_message.setWordWrap(True)
+        fallback_layout.addWidget(self.fallback_message)
+        self.fallback_status = label("")
+        self.fallback_status.setWordWrap(True)
+        fallback_layout.addWidget(self.fallback_status)
+        fallback_actions = FlowLayout()
+        self.retry_vault = Button("Try the Vault Again")
+        self.retry_vault.clicked.connect(self._retry_vault)
+        fallback_actions.addWidget(self.retry_vault)
+        fallback_layout.addLayout(fallback_actions)
+        self.fallback_notice.hide()
+        layout.addWidget(self.fallback_notice)
         actions = FlowLayout()
         self.activate = Button("Display Selected Account")
         self.remove = Button("Remove Selected", variant="danger")
@@ -127,7 +143,7 @@ class Settings(Page):
         if "emulators" in areas:
             self.emulators.refresh()
 
-    def _refresh_accounts(self) -> None:
+    def _refresh_accounts(self, *, retried: bool = False) -> None:
         self._accounts_request += 1
         revision = self._accounts_request
         all_accounts = self._services.foundation.accounts.all
@@ -149,14 +165,80 @@ class Settings(Page):
                 self.accounts.addItem(item)
                 if account.id == selected:
                     self.accounts.setCurrentItem(item)
+            self._show_fallback_notice(accounts, retried=retried)
 
         self._shell.submit(lambda token: all_accounts(), complete, self._warn)
+
+    def _show_fallback_notice(self, accounts: tuple[Account, ...], *, retried: bool) -> None:
+        affected = [account for account in accounts if account.key_in_fallback]
+        if not affected:
+            self.fallback_notice.hide()
+            self.fallback_message.clear()
+            self.fallback_status.clear()
+            return
+        names = [account.username for account in affected]
+        if len(names) == 1:
+            subject = names[0]
+            message = (
+                f"The operating system credential vault could not store the API key for {subject}. "
+                "The key is kept in the local database, so local backups can contain it."
+            )
+        else:
+            if len(names) == 2:
+                subject = f"{names[0]} and {names[1]}"
+            else:
+                subject = ", ".join(names[:-1]) + f", and {names[-1]}"
+            message = (
+                f"The operating system credential vault could not store the API keys for {subject}. "
+                "Those keys are kept in the local database, so local backups can contain them."
+            )
+        self.fallback_message.setText(message)
+        if retried:
+            if len(affected) == 1:
+                status = (
+                    "The retry could not move the key to the credential vault. The key is still "
+                    "kept in the local database, and local backups can still contain it."
+                )
+            else:
+                status = (
+                    "The retry could not move all the keys to the credential vault. They are "
+                    "still kept in the local database, and local backups can still contain them."
+                )
+            self.fallback_status.setText(status)
+        else:
+            self.fallback_status.clear()
+        self.fallback_notice.show()
+        self.retry_vault.setEnabled(not self._vault_retry_pending)
+
+    def _retry_vault(self) -> None:
+        accounts = self._services.foundation.accounts
+        self._vault_retry_pending = True
+        self._set_account_pending(True)
+        self.fallback_status.setText("Trying the credential vault again…")
+
+        def complete(_: int) -> None:
+            self._vault_retry_pending = False
+            self._set_account_pending(False)
+            self._refresh_accounts(retried=True)
+
+        def failed(error: TrackerError) -> None:
+            self._vault_retry_pending = False
+            self._set_account_pending(False)
+            self._refresh_accounts(retried=True)
+            self._warn(error)
+
+        try:
+            self._shell.submit(lambda token: accounts.reconcile(), complete, failed)
+        except Cancelled:
+            self._vault_retry_pending = False
+            self._set_account_pending(False)
+            self.fallback_status.clear()
 
     def _warn(self, error: Exception) -> None:
         QMessageBox.warning(self, "Settings", redactor.redact(str(error)))
 
     def _set_account_pending(self, pending: bool) -> None:
-        for button in (self.save_account, self.activate, self.remove):
+        for button in (self.save_account, self.activate, self.remove, self.retry_vault):
             button.setEnabled(not pending)
 
     def _save_account(self) -> None:
@@ -326,10 +408,12 @@ class Settings(Page):
 
     def _backup(self) -> None:
         transfer = self._services.transfer
-        self.account_status.setText("Creating a private local backup…")
+        coverage = "This backup includes database records. Covers you chose are not included."
+        self.account_status.setText(f"Creating a private local backup… {coverage}")
         self._shell.submit(lambda token: transfer.backup(),
                            lambda path: self.account_status.setText(
-                               f"Local backup saved to {path}. Keep this file private."), self._transfer_failed)
+                               f"Local backup saved to {path}. Keep this file private. {coverage}"),
+                           self._transfer_failed)
 
     def _export(self) -> None:
         transfer = self._services.transfer
@@ -349,8 +433,9 @@ class Settings(Page):
             return
         answer = QMessageBox.question(
             self, "Restore local backup",
-            "Replace the current database with this backup? Current account and library data will "
-            "be replaced. Create a local backup first if you need to keep them.",
+            "Replace the current database, including account and library records, with this backup? "
+            "A safety copy of the current database is made automatically before it is replaced. "
+            "Covers you chose are not included in the backup.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel)
         if answer == QMessageBox.StandardButton.Yes:

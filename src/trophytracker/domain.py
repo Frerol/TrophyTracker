@@ -38,6 +38,7 @@ class Account:
     username: str
     active: bool = False
     last_sync: datetime | None = None
+    key_in_fallback: bool = False
 
 
 @dataclass(frozen=True, slots=True)
