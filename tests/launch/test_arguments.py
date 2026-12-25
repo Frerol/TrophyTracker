@@ -13,7 +13,7 @@ class ArgumentTests(unittest.TestCase):
         rom = Path("/games/My ROMs/Summit.gba")
         self.assertEqual(
             launch_arguments(config, rom),
-            ("/opt/emu", "/games/My ROMs/Summit.gba"),
+            (str(Path("/opt/emu")), str(Path("/games/My ROMs/Summit.gba"))),
         )
 
     def test_template_acceptance_example(self) -> None:
@@ -26,7 +26,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(
             launch_arguments(config, rom),
             (
-                "/opt/emu", "--open", r"D:\My ROMs\Summit.gba",
+                str(Path("/opt/emu")), "--open", str(rom),
                 "--profile", "Portable Mode",
             ),
         )
@@ -41,14 +41,14 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(
             argv,
             (
-                "/opt/emu", "--one", "two words", "--path=C:\\emu\\#1",
-                "/roms/a.gba", "/roms/a.gba", "",
+                str(Path("/opt/emu")), "--one", "two words", "--path=C:\\emu\\#1",
+                str(Path("/roms/a.gba")), str(Path("/roms/a.gba")), "",
             ),
         )
         without_placeholder = EmulatorConfig(1, Path("/opt/emu"), arguments="--fullscreen")
         self.assertEqual(
             launch_arguments(without_placeholder, Path("/roms/a.gba")),
-            ("/opt/emu", "--fullscreen", "/roms/a.gba"),
+            (str(Path("/opt/emu")), "--fullscreen", str(Path("/roms/a.gba"))),
         )
 
     def test_malformed_quoting_and_missing_executable_fail(self) -> None:
@@ -69,8 +69,8 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(
             launch_arguments(config, Path("/roms/game.gba")),
             (
-                "/opt/retroarch", "-L", "/cores/mgba_libretro.so",
-                "/roms/game.gba",
+                str(Path("/opt/retroarch")), "-L", str(Path("/cores/mgba_libretro.so")),
+                str(Path("/roms/game.gba")),
             ),
         )
 
@@ -84,8 +84,8 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(
             launch_arguments(config, Path("/roms/game.gba")),
             (
-                "/usr/bin/flatpak", "run", "--user", "org.libretro.RetroArch",
-                "-L", "/home/user/cores/mgba_libretro.so", "/roms/game.gba",
+                str(Path("/usr/bin/flatpak")), "run", "--user", "org.libretro.RetroArch",
+                "-L", str(Path("/home/user/cores/mgba_libretro.so")), str(Path("/roms/game.gba")),
             ),
         )
 
@@ -107,7 +107,7 @@ class ArgumentTests(unittest.TestCase):
         automatic = EmulatorConfig(**base)
         self.assertEqual(
             launch_arguments(automatic, Path("/g.gba")),
-            ("flatpak", "run", "org.libretro.RetroArch", "/g.gba"),
+            ("flatpak", "run", "org.libretro.RetroArch", str(Path("/g.gba"))),
         )
         template = EmulatorConfig(
             **base, installation="user", arguments='--fullscreen "{rom_path}"',
@@ -116,7 +116,7 @@ class ArgumentTests(unittest.TestCase):
             launch_arguments(template, Path("/roms/g.gba")),
             (
                 "flatpak", "run", "--user", "org.libretro.RetroArch",
-                "--fullscreen", "/roms/g.gba",
+                "--fullscreen", str(Path("/roms/g.gba")),
             ),
         )
 
@@ -138,7 +138,7 @@ class ArgumentTests(unittest.TestCase):
         )
         self.assertEqual(
             launch_arguments(config, Path("/g.gba")),
-            ("flatpak", "run", "io.mgba.mGBA-qt_2", "/g.gba"),
+            ("flatpak", "run", "io.mgba.mGBA-qt_2", str(Path("/g.gba"))),
         )
 
 

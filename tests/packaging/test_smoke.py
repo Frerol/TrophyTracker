@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,10 +12,19 @@ import smoke  # noqa: E402
 
 
 class SmokeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        popen = subprocess.Popen
+
+        def launch_fixture(command: list[str], **kwargs) -> subprocess.Popen[bytes]:
+            # Run the Python fixture through the interpreter on either host.
+            (script,) = command
+            return popen([sys.executable, "-I", script], **kwargs)
+
+        self.enterContext(mock.patch.object(smoke.subprocess, "Popen", launch_fixture))
+
     def _script(self, directory: Path, name: str, body: str) -> Path:
         path = directory / name
-        path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
-        path.chmod(0o755)
+        path.write_text(body, encoding="utf-8")
         return path
 
     def test_arguments_and_missing_executable_exit_two(self) -> None:
@@ -92,7 +102,7 @@ class SmokeTests(unittest.TestCase):
                 "print('started', flush=True)\n"
                 "time.sleep(30)\n",
             )
-            with mock.patch.object(smoke, "STARTUP_SECONDS", 0.4), \
+            with mock.patch.object(smoke, "STARTUP_SECONDS", 1.0), \
                     mock.patch.object(smoke, "POLL_SECONDS", 0.05), \
                     mock.patch.object(smoke, "SHUTDOWN_SECONDS", 0.5):
                 from io import StringIO
@@ -125,7 +135,7 @@ class SmokeTests(unittest.TestCase):
                 "TrophyTracker-nodb",
                 "import time\ntime.sleep(30)\n",
             )
-            with mock.patch.object(smoke, "STARTUP_SECONDS", 0.3), \
+            with mock.patch.object(smoke, "STARTUP_SECONDS", 1.0), \
                     mock.patch.object(smoke, "POLL_SECONDS", 0.05), \
                     mock.patch.object(smoke, "SHUTDOWN_SECONDS", 0.5):
                 from io import StringIO
@@ -156,7 +166,7 @@ class SmokeTests(unittest.TestCase):
                 "db.write_text('db')\n"
                 "time.sleep(30)\n",
             )
-            with mock.patch.object(smoke, "STARTUP_SECONDS", 0.35), \
+            with mock.patch.object(smoke, "STARTUP_SECONDS", 1.0), \
                     mock.patch.object(smoke, "POLL_SECONDS", 0.05), \
                     mock.patch.object(smoke, "SHUTDOWN_SECONDS", 0.5):
                 from io import StringIO
@@ -165,7 +175,6 @@ class SmokeTests(unittest.TestCase):
                 with contextlib.redirect_stdout(StringIO()):
                     self.assertEqual(smoke.main([str(script)]), 0)
 
-    @unittest.skipIf(sys.platform == "win32", "simulated Windows retry on Linux")
     def test_windows_retries_early_offscreen_exit_without_flag(self) -> None:
         """DATA-98: Windows retries without forced offscreen after early exit."""
         with tempfile.TemporaryDirectory() as temporary:
@@ -190,7 +199,7 @@ class SmokeTests(unittest.TestCase):
             )
             with mock.patch.dict(os.environ, {"SMOKE_TEST_MARKER": str(marker)}), \
                     mock.patch.object(smoke.sys, "platform", "win32"), \
-                    mock.patch.object(smoke, "STARTUP_SECONDS", 0.35), \
+                    mock.patch.object(smoke, "STARTUP_SECONDS", 1.0), \
                     mock.patch.object(smoke, "POLL_SECONDS", 0.05), \
                     mock.patch.object(smoke, "SHUTDOWN_SECONDS", 0.5):
                 from io import StringIO

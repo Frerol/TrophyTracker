@@ -49,6 +49,7 @@ class LinuxBuildTests(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse(dist.exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AppDir staging requires Linux file modes")
     def test_prepare_appdir_embeds_launcher_desktop_and_icon(self) -> None:
         """DATA-92: AppImage staging embeds AppRun, desktop entry and icon."""
         with tempfile.TemporaryDirectory() as temporary:
@@ -73,6 +74,7 @@ class LinuxBuildTests(unittest.TestCase):
             self.assertEqual((appdir / "trophytracker.png").read_bytes(),
                              (REPOSITORY / "assets" / "branding" / "icon.png").read_bytes())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AppImage packaging requires Linux file modes")
     def test_appimage_replacement_is_atomic(self) -> None:
         """DATA-92: an existing AppImage is replaced only after a full build."""
         with tempfile.TemporaryDirectory() as temporary:

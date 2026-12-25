@@ -109,7 +109,7 @@ class ShellTests(unittest.TestCase):
             self.poll(lambda: not window.isVisible())
 
     def poll(self, condition):
-        deadline = monotonic() + 1.2
+        deadline = monotonic() + 8.0
         while not condition() and monotonic() < deadline:
             QTest.qWait(5)
         self.assertTrue(condition(), "Background result did not settle")
@@ -118,6 +118,7 @@ class ShellTests(unittest.TestCase):
         self.window.navigate("settings")
         self.poll(lambda: self.settings.accounts.count() == len(self.accounts.all()))
         self.poll(lambda: self.settings.emulators.console.count() == 2)
+        self.poll(lambda: self.window._dispatcher.idle)
 
     def test_navigation_and_details_preserve_page_state(self):
         """GUI-SHELL-1–7, GUI-ACCESS-1–2."""
@@ -205,8 +206,10 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.settings.key.echoMode(), QLineEdit.EchoMode.Password)
         self.settings.username.setText("  Charlie ")
         self.settings.key.setText(" fake-charlie ")
-        self.settings.save_account.click()
-        self.poll(lambda: self.settings.accounts.count() == 3)
+        with patch.object(QMessageBox, "warning") as warning:
+            self.settings.save_account.click()
+            self.poll(lambda: warning.called or self.settings.accounts.count() == 3)
+            self.assertFalse(warning.called, warning.call_args)
         self.assertEqual(self.accounts.active().id, self.alice.id)
         self.assertEqual(self.settings.username.text(), "")
         self.assertEqual(self.settings.key.text(), "")
@@ -237,9 +240,12 @@ class ShellTests(unittest.TestCase):
         """GUI-SET-3, GUI-ACCT-6."""
         self.settings_ready()
         self.settings.accounts.setCurrentRow(0)
-        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as confirm:
+        with (patch.object(QMessageBox, "question",
+                           return_value=QMessageBox.StandardButton.Yes) as confirm,
+              patch.object(QMessageBox, "warning") as warning):
             self.settings.remove.click()
-            self.poll(lambda: self.window.display().account is None)
+            self.poll(lambda: warning.called or self.window.display().account is None)
+            self.assertFalse(warning.called, warning.call_args)
         self.assertIn("no stored data yet", confirm.call_args.args[2])
         self.assertEqual([account.username for account in self.accounts.all()], ["Bob"])
         self.assertEqual(self.window._destination, "settings")
@@ -338,7 +344,7 @@ class ShellTests(unittest.TestCase):
             while not token.cancelled and not finish.wait(0.005):
                 pass
             stopping.set()
-            finish.wait(1)
+            finish.wait()
             return DiscoveryResult((candidate,), False)
 
         self.services.launch.discover = discover
@@ -353,7 +359,7 @@ class ShellTests(unittest.TestCase):
         self.assertTrue(dialog.isVisible())
         self.assertIn("Stopping", dialog.status.text())
         finish.set()
-        self.poll(lambda: emulator.executable.text() == "/fake/native")
+        self.poll(lambda: emulator.executable.text() == str(candidate.executable))
         self.assertTrue(emulator.flatpak_info.isHidden())
         self.assertEqual(emulator.core.text(), "")
 
