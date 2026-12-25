@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from html import escape
+import re
 from typing import Literal
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..errors import AuthenticationError, TrackerError
 from ..jobs import Cancellation
@@ -15,6 +18,68 @@ from ..ui_shell.components import Button, Message, Panel, divider
 from ..ui_shell.ports import Display, Services, ShellPort
 from ..ui_shell.times import exact_time, relative_time
 from .page import plain, user_error_text
+
+
+_LINK = re.compile(r"(?:https?://|www\.)[^\s<>\"]+", re.IGNORECASE)
+_LINK_LENGTH = 45
+_LONG_WORD = re.compile(r"\S{40}(?=\S)")
+
+
+def _plain_html(text: str) -> str:
+    # A zero-width space lets a very long word wrap instead of being cut off.
+    return escape(_LONG_WORD.sub(lambda word: word.group() + "\u200b", text))
+
+
+def _split_link(found: str) -> tuple[str, str]:
+    """Separate a link from the punctuation of the sentence around it."""
+    link = found
+    while link and (link[-1] in ".,;:!?'*" or any(
+            link[-1] == close and link.count(close) > link.count(opening)
+            for opening, close in ("()", "[]", "{}"))):
+        link = link[:-1]
+    return link, found[len(link):]
+
+
+def comment_html(text: str) -> str:
+    """Escape a comment and turn only its web addresses into links."""
+    parts, end = [], 0
+    for match in _LINK.finditer(text):
+        link, rest = _split_link(match.group())
+        target = link if link.lower().startswith("http") else f"https://{link}"
+        url = QUrl(target, QUrl.ParsingMode.StrictMode)
+        parts.append(_plain_html(text[end:match.start()]))
+        if url.isValid() and "." in url.host():
+            shown = link if len(link) <= _LINK_LENGTH else link[:_LINK_LENGTH - 1] + "…"
+            parts.append(f'<a href="{escape(target)}">{escape(shown)}</a>{escape(rest)}')
+        else:
+            parts.append(_plain_html(match.group()))
+        end = match.end()
+    parts.append(_plain_html(text[end:]))
+    return f'<span style="white-space: pre-wrap">{"".join(parts)}</span>'
+
+
+def open_link(link: str) -> None:
+    url = QUrl(link)
+    if url.scheme().lower() in {"http", "https"}:
+        QDesktopServices.openUrl(url)
+
+
+class CommentText(QLabel):
+    """Selectable comment text whose links open in the browser."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(comment_html(text))
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setWordWrap(True)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                     | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        if "<a href" in self.text():
+            self.setTextInteractionFlags(self.textInteractionFlags()
+                                         | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.setAccessibleName(text)
+        self.linkActivated.connect(open_link)
+        # Shortened links show their whole address before they are opened.
+        self.linkHovered.connect(lambda link: self.setToolTip(escape(link)))
 
 
 class CommentRow(QWidget):
@@ -39,9 +104,8 @@ class CommentRow(QWidget):
             when.setToolTip(exact_time(comment.submitted))
         line.addWidget(when, 1)
         column.addLayout(line)
-        text = plain(comment.text, "")
-        text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        column.addWidget(text)
+        self.text = CommentText(comment.text)
+        column.addWidget(self.text)
         layout.addLayout(column, 1)
         self.setAccessibleName(f"{comment.author}, {date}: {comment.text}")
 

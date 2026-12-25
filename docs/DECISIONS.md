@@ -265,4 +265,6 @@
 - PLAN-COMMENT-1: Each page asks for the 25 most recent comments, newest first,
   and reuses them for ten minutes. Refresh progress also refreshes them. The
   link opens `/game/{id}/comments` or `/achievement/{id}/comments`. Avatars
-  are initials, so that comments cost a single request.
+  are initials, so that comments cost a single request. Only http, https and
+  www addresses become links; a long one is shortened on screen and shown whole
+  in its tooltip.

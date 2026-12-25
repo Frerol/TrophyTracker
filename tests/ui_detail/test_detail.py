@@ -266,12 +266,10 @@ class DetailWindowTests(DetailFixture):
         self.assertEqual(page.tabs.tabText(1), "Comments 30")
         page.tabs.setCurrentIndex(1)
         texts = [label.text() for label in page.comments_panel.findChildren(QLabel)]
-        self.assertIn("<b>Go left</b> first", texts)
+        self.assertTrue(any("&lt;b&gt;Go left&lt;/b&gt; first" in text for text in texts))
         self.assertIn("MarbleFox", texts)
         self.assertIn("Date unavailable", texts)
         self.assertNotIn("Empty", texts)
-        self.assertTrue(all(label.textFormat() is Qt.TextFormat.PlainText
-                            for label in page.comments_panel.findChildren(QLabel) if label.text()))
         self.assertIn("2 most recent", page.comments_panel.note.text())
         self.assertEqual(page.comments_panel.findChildren(QLineEdit), [])
 
@@ -293,6 +291,36 @@ class DetailWindowTests(DetailFixture):
         self.assertEqual(len(self.api.comment_calls), 2)
         page.refresh_button.click()
         self.wait(lambda: len(self.api.comment_calls) == 3)
+
+    def test_comment_links_open_in_the_browser_and_other_markup_stays_text(self) -> None:
+        """PLAN-COMMENT-1: only web addresses become links."""
+        from trophytracker.ui_detail.comments import CommentText, comment_html
+        address = "https://retroachievements.org/game/1?a=1&b=2"
+        html = comment_html(f"See ({address}), or www.example.com/a_(b).")
+        self.assertIn('href="https://retroachievements.org/game/1?a=1&amp;b=2"', html)
+        self.assertIn("</a>), or", html)
+        self.assertIn('href="https://www.example.com/a_(b)"', html)
+        for unsafe in ('<a href="file:///etc/passwd">x</a>', "javascript:alert(1)", "file:///etc/passwd",
+                       '<img src="https://example.com/x.png">', "https://"):
+            with self.subTest(unsafe):
+                self.assertNotIn("<img", comment_html(unsafe))
+                self.assertNotIn('href="file', comment_html(unsafe))
+                self.assertNotIn('href="javascript', comment_html(unsafe))
+        long = "https://example.com/" + "x" * 90
+        self.assertIn(f'href="{long}"', comment_html(long))
+        self.assertIn("…</a>", comment_html(long))
+
+        text = CommentText(address)
+        self.addCleanup(self.dispose, text)
+        with patch("trophytracker.ui_detail.comments.QDesktopServices.openUrl") as open_url:
+            text.resize(500, 40)
+            text.show()
+            APP.processEvents()
+            QTest.mouseClick(text, Qt.MouseButton.LeftButton, pos=QPoint(30, 20))
+            open_url.assert_called_once()
+            self.assertEqual(open_url.call_args.args[0].toString(), address)
+            text.linkActivated.emit("file:///etc/passwd")
+            open_url.assert_called_once()
 
     def test_comment_failure_keeps_the_page_usable(self) -> None:
         """PLAN-COMMENT-1, PLAN-LOOK-8."""
