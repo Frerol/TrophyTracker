@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox, QWidget
 
+from trophytracker.accounts import VAULT_SERVICE
 from trophytracker.domain import Console, EmulatorConfig
 from trophytracker.foundation import open_foundation
 from trophytracker.jobs import JobProgress
@@ -26,14 +27,22 @@ from trophytracker.ui_shell.window import MainWindow, WindowState
 class FakeVault:
     def __init__(self):
         self.keys = {}
+        self.fail = False
+
+    def _check(self):
+        if self.fail:
+            raise RuntimeError("vault unavailable")
 
     def get(self, service, username):
+        self._check()
         return self.keys.get((service, username))
 
     def set(self, service, username, key):
+        self._check()
         self.keys[service, username] = key
 
     def delete(self, service, username):
+        self._check()
         self.keys.pop((service, username), None)
 
 
@@ -76,7 +85,8 @@ class ShellTests(unittest.TestCase):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.foundation = open_foundation(AppPaths(self.root), vault=FakeVault())
+        self.vault = FakeVault()
+        self.foundation = open_foundation(AppPaths(self.root), vault=self.vault)
         self.accounts = self.foundation.accounts
         self.alice = self.accounts.save("Alice", "fake-alice")
         self.bob = self.accounts.save("Bob", "fake-bob")
@@ -243,6 +253,110 @@ class ShellTests(unittest.TestCase):
         with patch.object(QMessageBox, "warning") as warning:
             self.settings.save_account.click()
             self.assertIn("both required", warning.call_args.args[2])
+
+    def test_fallback_notice_updates_on_save_retry_and_remove(self):
+        """PLAN-SAFE-1, PLAN-SET-1, DATA-42, DATA-45, DATA-46, DATA-49."""
+        self.settings_ready()
+        self.assertTrue(self.settings.fallback_notice.isHidden())
+        self.vault.fail = True
+        self.settings.username.setText("Charlie")
+        self.settings.key.setText("fallback-secret-9876")
+        with patch.object(QMessageBox, "warning") as warning:
+            self.settings.save_account.click()
+            self.poll(lambda: self.settings.accounts.count() == 3)
+            self.poll(lambda: not self.settings.fallback_notice.isHidden())
+            self.assertFalse(warning.called, warning.call_args)
+        message = self.settings.fallback_message.text()
+        self.assertIn("Charlie", message)
+        self.assertIn("API key", message)
+        self.assertIn("local backups can contain", message)
+        self.assertNotIn("fallback-secret", message)
+        charlie = next(account for account in self.accounts.all()
+                       if account.username == "Charlie")
+        self.assertTrue(charlie.key_in_fallback)
+        self.assertNotIn("fallback-secret", repr(charlie))
+
+        self.settings.retry_vault.click()
+        self.poll(lambda: self.settings.retry_vault.isEnabled() and
+                  "retry could not" in self.settings.fallback_status.text())
+        self.assertFalse(self.settings.fallback_notice.isHidden())
+        self.assertIn("local backups can still contain",
+                      self.settings.fallback_status.text())
+        self.assertTrue(self.accounts.get(charlie.id).key_in_fallback)
+
+        self.vault.fail = False
+        self.settings.retry_vault.click()
+        self.poll(lambda: self.settings.fallback_notice.isHidden())
+        self.assertEqual(self.vault.keys[VAULT_SERVICE, "Charlie"], "fallback-secret-9876")
+        self.assertFalse(self.accounts.get(charlie.id).key_in_fallback)
+
+        self.vault.fail = True
+        self.settings.username.setText("Dana")
+        self.settings.key.setText("fallback-dana-secret")
+        with patch.object(QMessageBox, "warning") as warning:
+            self.settings.save_account.click()
+            self.poll(lambda: self.settings.accounts.count() == 4)
+            self.poll(lambda: not self.settings.fallback_notice.isHidden())
+            self.assertFalse(warning.called, warning.call_args)
+        self.assertIn("Dana", self.settings.fallback_message.text())
+        row = next(index for index in range(self.settings.accounts.count())
+                   if self.settings.accounts.item(index).text().startswith("Dana"))
+        self.settings.accounts.setCurrentRow(row)
+        with (
+            patch.object(QMessageBox, "question",
+                         return_value=QMessageBox.StandardButton.Yes) as confirm,
+            patch.object(QMessageBox, "warning") as warning,
+        ):
+            self.settings.remove.click()
+            self.poll(lambda: self.settings.accounts.count() == 3)
+            self.poll(lambda: self.settings.fallback_notice.isHidden())
+            self.assertFalse(warning.called, warning.call_args)
+        self.assertTrue(confirm.called)
+        self.assertNotIn("Dana", self.settings.fallback_message.text())
+
+    def test_fallback_notice_survives_restart_and_retries_in_background(self):
+        """PLAN-SAFE-1, DATA-43, DATA-45, DATA-46."""
+        self.settings_ready()
+        self.assertTrue(self.settings.fallback_notice.isHidden())
+        self.vault.fail = True
+        charlie = self.accounts.save("Charlie", "fallback-restart-secret")
+        self.assertTrue(charlie.key_in_fallback)
+        self.close_window(self.window)
+
+        reopened = open_foundation(AppPaths(self.root), vault=self.vault)
+        self.assertTrue(reopened.accounts.get(charlie.id).key_in_fallback)
+        self.services = Services(reopened, None, self.services.sync, None,
+                                 self.services.launch, None)
+        self.home, self.library, self.lists = TestPage(), TestPage(), TestPage()
+        self.window = self.make_window()
+        self.settings = self.window._pages["settings"]
+        self.settings_ready()
+        self.poll(lambda: not self.settings.fallback_notice.isHidden())
+        self.assertIn("Charlie", self.settings.fallback_message.text())
+
+        started, release = Event(), Event()
+        self.addCleanup(release.set)
+        worker = []
+        original = reopened.accounts.reconcile
+
+        def reconcile():
+            worker.append(get_ident())
+            started.set()
+            release.wait()
+            return original()
+
+        self.vault.fail = False
+        with patch.object(reopened.accounts, "reconcile", side_effect=reconcile):
+            self.settings.retry_vault.click()
+            self.poll(started.is_set)
+            self.assertFalse(self.settings.retry_vault.isEnabled())
+            self.assertFalse(self.settings.fallback_notice.isHidden())
+            release.set()
+            self.poll(lambda: self.settings.fallback_notice.isHidden())
+        self.assertEqual(len(worker), 1)
+        self.assertNotEqual(worker[0], self.ui_thread)
+        self.assertEqual(self.vault.keys[VAULT_SERVICE, "Charlie"],
+                         "fallback-restart-secret")
 
     def test_removal_counts_and_cancel_default(self):
         """GUI-SET-3, GUI-ACCT-6, DATA-35 errata."""

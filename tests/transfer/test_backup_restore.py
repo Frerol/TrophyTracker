@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from contextlib import closing, contextmanager
+import io
+import logging
 import os
 from pathlib import Path
 import sqlite3
+import sys
+import threading
 from unittest.mock import Mock, patch
 
 from trophytracker.database import Database, verify_snapshot
+from trophytracker.diagnostics import configure_logging
 from trophytracker.errors import Cancelled, StorageError, TrackerError
 from trophytracker.jobs import Cancellation
 from trophytracker.transfer import Transfer, restore_offline
@@ -94,6 +99,35 @@ class BackupRestoreTests(FoundationTest):
                 self.transfer.export(Cancellation(), failed)
         self.assertFalse(failed.exists())
         self.assertTrue(explicit.exists())
+
+    def test_fallback_key_is_absent_from_portable_export_and_logs(self) -> None:
+        """PLAN-SAFE-1, DATA-49, DATA-77 through DATA-79."""
+        secret = "FALLBACK-EXPORT-SECRET-77"
+        stream = io.StringIO()
+        logger = logging.getLogger("trophytracker")
+        saved = (sys.excepthook, threading.excepthook, logger.level, logger.propagate)
+        try:
+            configure_logging(self.paths, stream=stream)
+            self.vault.fail = True
+            account = self.app.accounts.save("Alice", secret)
+            self.assertTrue(account.key_in_fallback)
+            self.assertEqual(self.app.accounts.reconcile(), 0)
+            exported = self.transfer.export(Cancellation())
+            self.assertNotIn(secret.encode(), exported.read_bytes())
+            with closing(sqlite3.connect(exported)) as db:
+                self.assertEqual(db.execute(
+                    "SELECT fallback FROM account WHERE username='Alice'").fetchone()[0], "")
+            self.assertEqual(self.app.accounts.credentials(account.id).key, secret)
+            self.assertTrue(self.app.accounts.get(account.id).key_in_fallback)
+            for content in (stream.getvalue(), self.paths.log.read_text(encoding="utf-8")):
+                self.assertNotIn(secret, content)
+                self.assertIn("Credential vault write deferred", content)
+        finally:
+            sys.excepthook, threading.excepthook, level, logger.propagate = saved
+            logger.setLevel(level)
+            for handler in logger.handlers[:]:
+                logger.removeHandler(handler)
+                handler.close()
 
     def test_restore_round_trip_replaces_contents_and_rejects_bad_sources(self) -> None:
         """DATA-74 through DATA-76 and PLAN-SAFE-2, including committed target WAL data."""

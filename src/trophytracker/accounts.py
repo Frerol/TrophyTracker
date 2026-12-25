@@ -51,7 +51,8 @@ class KeyringVault:
 
 
 def _account(row) -> Account:
-    return Account(row["id"], row["username"], bool(row["active"]), read_time(row["last_sync"]))
+    return Account(row["id"], row["username"], bool(row["active"]), read_time(row["last_sync"]),
+                   bool(row["fallback"]))
 
 
 class Accounts:

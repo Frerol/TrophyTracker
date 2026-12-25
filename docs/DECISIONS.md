@@ -90,3 +90,10 @@
   mGBA for Game Boy Advance, and Genesis Plus GX for Mega Drive/Genesis. A
   single match is always preselected; other multiple matches are left to the
   user.
+- PLAN-SAFE-1: Settings shows one inline notice naming every account whose key
+  is still held in the database fallback, says that local backups can contain
+  the key, and offers a single Try the Vault Again control that runs the
+  existing `Accounts.reconcile()` in the background. The fallback condition is
+  exposed as the boolean `Account.key_in_fallback`; no API returns the key for
+  the notice. A failed retry keeps the notice with an inline failure message
+  until a later retry moves the key or the affected accounts change.
