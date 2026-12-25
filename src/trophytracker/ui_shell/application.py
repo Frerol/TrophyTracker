@@ -8,19 +8,19 @@ from typing import TypeVar
 
 from PySide6.QtCore import QEventLoop, QLockFile, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QImage, QPixmap
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from .. import __version__
 from ..accounts import KeyringVault
 from ..diagnostics import configure_logging, enable_native_crash_log, redactor
 from ..domain import Account
-from ..errors import StorageError, TrackerError
+from ..errors import DatabaseDamageError, StorageError, TrackerError
 from ..foundation import open_foundation
 from ..jobs import Cancellation
 from ..paths import AppPaths, resolve_paths
 from .dispatch import Dispatcher
 from .ports import Services
-from .settings import create_settings
+from .settings import choose_restore_source, create_settings
 from .theme import apply_theme
 from .window import MainWindow, WindowState, _retained_workers
 
@@ -86,14 +86,16 @@ def _background(work: Callable[[Cancellation], T]) -> T:
     return result[0]
 
 
-def _prepare(paths: AppPaths) -> tuple[Services, tuple[Account, ...], WindowState, str]:
+def _prepare(
+    paths: AppPaths, *, preserve_backup: Path | None = None,
+) -> tuple[Services, tuple[Account, ...], WindowState, str]:
     from ..artwork import Artwork
     from ..launch import Launch, child_environment
     from ..library import Library, RomHasher, suggest_title
     from ..sync import Sync, WebApi
     from ..transfer import Transfer
 
-    foundation = open_foundation(paths)
+    foundation = open_foundation(paths, preserve_backup=preserve_backup)
     library = Library(foundation, RomHasher(foundation.paths, child_environment))
     services = Services(foundation, library, Sync(foundation, WebApi(), library.rematch_unmatched),
                         Artwork(foundation, suggest_title), Launch(foundation),
@@ -139,6 +141,71 @@ def _windows_identity() -> None:
             _log.info("Windows application identity %s", identity)
 
 
+def _message(parent: QWidget | None, title: str, text: str, icon: QMessageBox.Icon, *,
+             action: str = "", cancel: str = "Cancel") -> QMessageBox.StandardButton:
+    buttons = QMessageBox.StandardButton
+    box = QMessageBox(icon, title, "", buttons.Yes | buttons.Cancel if action else buttons.Ok, parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(redactor.redact(text))
+    if action:
+        box.button(buttons.Yes).setText(action)
+        box.button(buttons.Cancel).setText(cancel)
+        box.setDefaultButton(buttons.Cancel)
+        box.setEscapeButton(buttons.Cancel)
+    return QMessageBox.StandardButton(box.exec())
+
+
+def _restore(source: Path, target: Path, *, allow_damaged: bool = False) -> str:
+    from ..transfer import restore_offline
+    from ..transfer.restore import damaged_files_notice
+
+    def restore(token: Cancellation) -> str:
+        saved = (restore_offline(source, target, allow_damaged=True) if allow_damaged
+                 else restore_offline(source, target))
+        if saved is None:
+            return ""
+        if saved.is_dir():
+            return damaged_files_notice(saved)
+        return f"Safety copy saved to:\n{saved}\n\nKeep this file private."
+
+    return _background(restore)
+
+
+def _recover(paths: AppPaths, owner: QLockFile, damage: DatabaseDamageError,
+             source: Path | None = None) -> tuple[Path, str] | None:
+    from ..transfer.restore import validate_restore_source
+
+    if not owner.isLocked():
+        raise damage
+    while True:
+        if source is None:
+            if _message(None, "Database recovery", f"{damage}\n\nChoose a backup to restore, or quit.",
+                        QMessageBox.Icon.Warning, action="Choose Backup…",
+                        cancel="Quit") != QMessageBox.StandardButton.Yes:
+                return None
+            source = choose_restore_source(None)
+            if source is None:
+                return None
+            try:
+                _background(lambda token: validate_restore_source(source, paths.database))
+            except TrackerError as error:
+                _message(None, "Restore backup", str(error), QMessageBox.Icon.Warning)
+                source = None
+                continue
+
+        if _message(None, "Restore damaged database",
+                    f"{damage}\n\nReplace the current database, including account and library records, "
+                    "with the selected backup? TrophyTracker will save the damaged database files "
+                    "in a private folder. Covers you chose are not included in the backup.",
+                    QMessageBox.Icon.Warning, action="Restore Backup") != QMessageBox.StandardButton.Yes:
+            return None
+        try:
+            return source, _restore(source, paths.database, allow_damaged=True)
+        except TrackerError as error:
+            _message(None, "Restore backup", str(error), QMessageBox.Icon.Warning)
+            source = None
+
+
 def run(argv: Sequence[str] | None = None) -> int:
     """Run the GUI with storage startup and restore completed off the Qt thread."""
     app = QApplication(list(sys.argv if argv is None else argv))
@@ -150,24 +217,41 @@ def run(argv: Sequence[str] | None = None) -> int:
     owner = QLockFile(str(paths.root / ".trophytracker.lock"))
     owner.setStaleLockTime(0)
     restore_error = ""
-    safety_copy = None
+    restore_notice = ""
+    restored_source = None
     try:
         _background(lambda token: _acquire(paths, owner))
         _windows_identity()
-        services, accounts, state, dismissed = _background(lambda token: _prepare(paths))
-        assets = _asset_root()
-        apply_theme(app, assets)
-        icon = _icon(assets)
-        app.setWindowIcon(icon)
+        icon = None
         while True:
+            try:
+                services, accounts, state, dismissed = _background(
+                    lambda token: _prepare(paths, preserve_backup=restored_source))
+            except DatabaseDamageError as damage:
+                if restore_notice:
+                    _message(None, "TrophyTracker startup failed", f"{damage}\n\n{restore_notice}",
+                             QMessageBox.Icon.Critical)
+                    restore_notice = ""
+                recovery = _recover(paths, owner, damage)
+                if recovery is None:
+                    return 1
+                restored_source, restore_notice = recovery
+                restore_error = ""
+                continue
+            if icon is None:
+                assets = _asset_root()
+                apply_theme(app, assets)
+                icon = _icon(assets)
+                app.setWindowIcon(icon)
             window = MainWindow(services, accounts, state, dismissed, icon, _pages)
             window.apply_window_state()
             app.setQuitOnLastWindowClosed(True)
             window.show()
             if restore_error:
-                QMessageBox.warning(window, "Restore backup", restore_error)
-            elif safety_copy is not None:
-                QMessageBox.information(window, "Backup restored", _safety_copy_notice(safety_copy))
+                _message(window, "Restore backup", restore_error, QMessageBox.Icon.Warning)
+            elif restore_notice:
+                _message(window, "Backup restored", restore_notice, QMessageBox.Icon.Information)
+                restore_notice = ""
             code = app.exec()
             if window.restore_source is None:
                 return code
@@ -178,24 +262,34 @@ def run(argv: Sequence[str] | None = None) -> int:
             source, target = window.restore_source, services.foundation.paths.database
             window.deleteLater()
             app.setQuitOnLastWindowClosed(False)
-            from ..transfer import restore_offline
-
             restore_error = ""
-            safety_copy = None
+            restore_notice = ""
+            restored_source = None
             try:
-                safety_copy = _background(lambda token: restore_offline(source, target))
+                restore_notice = _restore(source, target)
+                restored_source = source
+            except DatabaseDamageError as damage:
+                recovery = _recover(paths, owner, damage, source)
+                if recovery is None:
+                    continue
+                restored_source, restore_notice = recovery
             except TrackerError as error:
                 restore_error = redactor.redact(str(error))
-            services, accounts, state, dismissed = _background(lambda token: _prepare(paths))
-    except (TrackerError, ImportError) as error:
-        message = (str(error) if isinstance(error, TrackerError)
-                   else "A required TrophyTracker component could not be loaded.")
-        if safety_copy is not None:
-            message += f"\n\n{_safety_copy_notice(safety_copy)}"
+    except Exception as error:
+        if isinstance(error, TrackerError):
+            message = str(error)
+        elif isinstance(error, ImportError):
+            message = "A required TrophyTracker component could not be loaded."
+        elif restore_notice:
+            message = "TrophyTracker could not start."
+        else:
+            raise
+        _log.error("Application startup failed: %s", redactor.redact(message))
+        if restore_notice:
+            message += f"\n\n{restore_notice}"
         elif restore_error:
             message += f"\n\n{restore_error}"
-        _log.error("Application startup failed: %s", redactor.redact(str(error)))
-        QMessageBox.critical(None, "TrophyTracker startup failed", redactor.redact(message))
+        _message(None, "TrophyTracker startup failed", message, QMessageBox.Icon.Critical)
         return 1
     finally:
         if _retained_workers:
@@ -203,7 +297,3 @@ def run(argv: Sequence[str] | None = None) -> int:
             _late_owner = owner
         else:
             _background(lambda token: owner.unlock())
-
-
-def _safety_copy_notice(path: Path) -> str:
-    return redactor.redact(f"Safety copy saved to:\n{path}\n\nKeep this file private.")

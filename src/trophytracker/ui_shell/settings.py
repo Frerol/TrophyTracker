@@ -13,6 +13,7 @@ from ..diagnostics import redactor
 from ..domain import Account
 from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation, JobSnapshot, JobState
+from ..transfer.restore import validate_restore_source
 from .components import Button, FlowLayout, Panel, label
 from .emulator_settings import EmulatorSettings
 from .ports import Display, Page, Services, ShellPort
@@ -428,9 +429,13 @@ class Settings(Page):
     def _restore_backup(self) -> None:
         if self._restore is None:
             return
-        file, _ = QFileDialog.getOpenFileName(self, "Choose backup to restore", "", "Databases (*.db *.sqlite *.sqlite3)")
-        if not file:
-            return
+        source = choose_restore_source(self)
+        if source is not None:
+            target = self._services.foundation.paths.database
+            self._shell.submit(lambda token: validate_restore_source(source, target),
+                               lambda _: self._confirm_restore(source), self._warn)
+
+    def _confirm_restore(self, source: Path) -> None:
         answer = QMessageBox.question(
             self, "Restore local backup",
             "Replace the current database, including account and library records, with this backup? "
@@ -438,8 +443,14 @@ class Settings(Page):
             "Covers you chose are not included in the backup.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel)
-        if answer == QMessageBox.StandardButton.Yes:
-            self._restore(Path(file))
+        if answer == QMessageBox.StandardButton.Yes and self._restore is not None:
+            self._restore(source)
+
+
+def choose_restore_source(parent: QWidget | None) -> Path | None:
+    file, _ = QFileDialog.getOpenFileName(parent, "Choose backup to restore", "",
+                                          "Databases (*.db *.sqlite *.sqlite3)")
+    return Path(file) if file else None
 
 
 def create_settings(services: Services, shell: ShellPort) -> Page:

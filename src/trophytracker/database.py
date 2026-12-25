@@ -6,10 +6,12 @@ import logging
 import os
 from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
 import threading
 from uuid import uuid4
 
-from .errors import SchemaError, StorageError
+from .database_files import copy_database_files, database_files, file_signature, restore_marker
+from .errors import DatabaseDamageError, SchemaError, StorageError
 from .schema import MIGRATIONS, SCHEMA_VERSION
 
 _log = logging.getLogger(__name__)
@@ -26,10 +28,41 @@ def read_time(value: str | None) -> datetime | None:
         return None
 
 
+def is_database_damage(error: BaseException) -> bool:
+    return isinstance(error, DatabaseDamageError) or (
+        isinstance(error, sqlite3.Error)
+        and (getattr(error, "sqlite_errorcode", 0) & 0xFF)
+        in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+    )
+
+
 def verify_snapshot(connection: sqlite3.Connection) -> None:
     result = [row[0] for row in connection.execute("PRAGMA integrity_check")]
     if result != ["ok"] or connection.execute("PRAGMA foreign_key_check").fetchone():
-        raise StorageError("Database verification failed.")
+        raise DatabaseDamageError("Database verification found damage.")
+
+
+@contextmanager
+def _detached_copy(path: Path) -> Iterator[Path]:
+    with TemporaryDirectory(prefix="trophytracker-check-") as directory:
+        copy_database_files(path, Path(directory))
+        shadow = Path(directory) / path.name
+        # SQLite rebuilds the WAL index. The copied index can contain stale state.
+        database_files(shadow)[2].unlink(missing_ok=True)
+        yield shadow
+
+
+def verify_detached_database(path: Path) -> None:
+    """Let SQLite verify a scratch copy without changing the database files."""
+    with _detached_copy(path) as shadow, closing(sqlite3.connect(shadow, timeout=0.0)) as db:
+        verify_snapshot(db)
+
+
+def _read_schema(db: sqlite3.Connection) -> tuple[int, set[str]]:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    tables = {row[0] for row in db.execute(
+        "SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")}
+    return version, tables
 
 
 def copy_database(source: sqlite3.Connection, target: sqlite3.Connection) -> None:
@@ -55,12 +88,14 @@ def write_snapshot(source: sqlite3.Connection, destination: Path) -> Path:
             copy_database(source, target)
             target.execute("PRAGMA journal_mode=DELETE")
             verify_snapshot(target)
-    except (OSError, sqlite3.Error, StorageError):
+    except (OSError, sqlite3.Error, StorageError) as error:
         if created:
             try:
                 destination.unlink(missing_ok=True)
             except OSError:
                 _log.warning("Could not remove the incomplete backup")
+        if is_database_damage(error):
+            raise DatabaseDamageError("Database verification found damage.") from None
         raise StorageError("Could not create a verified backup.") from None
     _log.info("Created database backup %s", destination)
     return destination
@@ -71,10 +106,16 @@ def automatic_backup(source: sqlite3.Connection, directory: Path) -> Path:
     return write_snapshot(source, directory / f"trophytracker-{stamp}-{uuid4().hex}.db")
 
 
-def _prune(directory: Path) -> None:
+def _prune(directory: Path, *, preserve: Path | None = None) -> None:
     try:
         paths = sorted(directory.glob("*.db"),
                        key=lambda path: (path.stat().st_mtime_ns, path.name), reverse=True)
+        if preserve is not None:
+            preserve = preserve.resolve()
+            selected = next((path for path in paths if path.resolve() == preserve), None)
+            if selected is not None:
+                paths.remove(selected)
+                paths.insert(0, selected)
         for path in paths[5:]:
             try:
                 path.unlink()
@@ -101,29 +142,41 @@ class Database:
             raise
         return connection
 
-    def initialize(self) -> None:
+    def _probe_startup_companions(self) -> None:
         try:
+            if not any(file_signature(file) for file in database_files(self.path)[1:]):
+                return
+            with _detached_copy(self.path) as shadow, closing(Database(shadow)._connect()) as db:
+                _read_schema(db)
+        except (OSError, sqlite3.Error) as error:
+            if is_database_damage(error):
+                raise
+            _log.warning("Could not check the database companions on a scratch copy. "
+                         "Opening the live database.")
+
+    def initialize(self, *, preserve_backup: Path | None = None) -> None:
+        try:
+            if file_signature(restore_marker(self.path)) is not None:
+                raise DatabaseDamageError("The previous database restore was interrupted.")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             try:
                 descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             except FileExistsError:
-                pass
+                self._probe_startup_companions()
             else:
                 os.close(descriptor)
             with closing(self._connect()) as db:
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-                tables = {row[0] for row in db.execute(
-                    "SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")}
+                version, tables = _read_schema(db)
                 if version > SCHEMA_VERSION:
                     raise SchemaError("This database requires a newer TrophyTracker version.")
                 if version == 0 and tables:
-                    self._backup_before_upgrade(db)
+                    self._backup_before_upgrade(db, preserve_backup)
                 if (version or tables) and (
                     "tracker_format" not in tables or (version != 0 and version not in MIGRATIONS)
                 ):
                     raise SchemaError("Unrecognized database. Use legacy import for historical data.")
                 if 0 < version < SCHEMA_VERSION:
-                    self._backup_before_upgrade(db)
+                    self._backup_before_upgrade(db, preserve_backup)
                 if version == 0:
                     self._apply(db, tuple(MIGRATIONS))
                 else:
@@ -134,14 +187,18 @@ class Database:
                     raise StorageError("The database does not support WAL journal mode.")
         except (OSError, sqlite3.Error, StorageError) as error:
             _log.error("Database initialization failed")
+            if isinstance(error, DatabaseDamageError):
+                raise
+            if is_database_damage(error):
+                raise DatabaseDamageError("The current database is damaged.") from None
             if isinstance(error, SchemaError):
                 raise
             raise SchemaError("Could not initialize the database. Check storage access and restart.") from None
 
-    def _backup_before_upgrade(self, db: sqlite3.Connection) -> None:
+    def _backup_before_upgrade(self, db: sqlite3.Connection, preserve: Path | None) -> None:
         directory = self.path.parent / "backups"
         automatic_backup(db, directory)
-        _prune(directory)
+        _prune(directory, preserve=preserve)
 
     def _apply(self, db: sqlite3.Connection, versions: tuple[int, ...]) -> None:
         db.execute("BEGIN IMMEDIATE")
@@ -188,7 +245,9 @@ class Database:
                     raise
                 finally:
                     self._thread.connection = None
-        except sqlite3.Error:
+        except sqlite3.Error as error:
+            if is_database_damage(error):
+                raise DatabaseDamageError("The current database is damaged.") from None
             raise StorageError("A database operation failed.") from None
 
     def compact(self) -> None:

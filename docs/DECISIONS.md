@@ -58,6 +58,23 @@
   transaction with full synchronization and leaves journal and WAL recovery
   to SQLite. [SQLite Online Backup API](https://www.sqlite.org/c3ref/backup_finish.html)
   [SQLite synchronous settings](https://www.sqlite.org/pragma.html#pragma_synchronous)
+- PLAN-SAFE-5 runs full integrity and foreign key checks on a disposable copy
+  during offline restore so SQLite can read its journal without changing the
+  live files. When companion files exist at startup, the disposable copy is
+  opened and queried for the same schema information as the live database.
+  Only SQLite damage errors from that probe trigger recovery. If the probe
+  fails for another reason, startup logs the failure and opens the live files.
+  After consent, recovery keeps the original bytes in a unique
+  `damaged-database-*` folder beside the database, outside backup retention.
+  It verifies a staged replacement on the same filesystem before removing the
+  old companions. A marker records the kept folder during replacement. Startup
+  offers recovery again if the marker survives an interruption. A retry reuses
+  the recorded copy when available, or keeps the current files in a new folder
+  and replaces the unusable marker. Cancelling a restore from Settings reruns
+  startup preparation with the current data. Quitting startup recovery exits
+  the application.
+  An upgrade immediately after restore keeps the selected backup within the
+  usual five-file retention limit when it is directly in `backups/`.
 - Catalog match and search are disk-backed. Explorer and Library share
   `Progress unavailable` for unknown progress and use combined counts on
   baseline cards. Explicit single-file scan goes straight to the console and

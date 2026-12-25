@@ -1,5 +1,6 @@
 """Composition of the persistent foundation and application job coordinator."""
 from dataclasses import dataclass
+from pathlib import Path
 
 from .accounts import Accounts, KeyringVault, Vault
 from .catalog import Catalog
@@ -31,9 +32,10 @@ class Foundation:
     import_store: ImportStore
 
 
-def open_foundation(paths: AppPaths, *, vault: Vault | None = None) -> Foundation:
+def open_foundation(paths: AppPaths, *, vault: Vault | None = None,
+                    preserve_backup: Path | None = None) -> Foundation:
     database = Database(paths.database)
-    database.initialize()
+    database.initialize(preserve_backup=preserve_backup)
     accounts = Accounts(database, KeyringVault() if vault is None else vault, paths)
     accounts.reconcile()
     return Foundation(paths, database, accounts, Preferences(database), Lists(database),

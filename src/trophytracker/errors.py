@@ -25,6 +25,10 @@ class SchemaError(StorageError):
     pass
 
 
+class DatabaseDamageError(StorageError):
+    """SQLite found damage, or recovery of a damaged database was interrupted."""
+
+
 class Cancelled(TrackerError):
     pass
 
