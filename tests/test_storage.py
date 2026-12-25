@@ -44,7 +44,7 @@ class StorageTests(FoundationTest):
     def test_native_schema_and_legacy_datetime(self) -> None:
         """DATA-19, DATA-81, DATA-89."""
         with self.app.database.transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 30)
             self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
             self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         self.assertEqual(read_time("2026-01-01 12:00:00"), datetime(2026, 1, 1, 12))
@@ -78,6 +78,7 @@ class StorageTests(FoundationTest):
             db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
             db.execute("DROP TABLE credential_deletion")
+            db.execute("DROP TABLE play_session")
             db.execute("PRAGMA user_version=26")
         broken = (*MIGRATIONS[27], "THIS IS INVALID")
         with patch.dict(MIGRATIONS, {27: broken}), self.assertRaises(SchemaError):
@@ -99,6 +100,7 @@ class StorageTests(FoundationTest):
             db.execute("DROP TABLE game_detail_achievement")
             db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
+            db.execute("DROP TABLE play_session")
             db.execute("PRAGMA user_version=27")
         with patch("trophytracker.database.automatic_backup", side_effect=StorageError("failed")):
             with self.assertRaises(SchemaError):
@@ -170,6 +172,7 @@ class StorageTests(FoundationTest):
             db.execute("DROP TABLE game_detail_achievement")
             db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
+            db.execute("DROP TABLE play_session")
             db.execute("PRAGMA user_version=27")
         self.app.database.initialize()
         retained = {path.name for path in self.paths.backups.glob("*.db")}

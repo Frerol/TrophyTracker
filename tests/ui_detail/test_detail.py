@@ -156,6 +156,7 @@ class DetailDataTests(DetailFixture):
         with self.app.database.transaction(write=True) as db:
             db.execute("DROP TABLE game_detail_achievement")
             db.execute("DROP TABLE game_detail")
+            db.execute("DROP TABLE play_session")
             db.execute("PRAGMA user_version=28")
         Database(self.paths.database).initialize()
         saved = read_local(self.services, self.alice, GAME, Cancellation()).progress.achievements[0]

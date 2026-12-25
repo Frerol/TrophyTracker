@@ -247,6 +247,19 @@ class EmulatorConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class PlaySession:
+    id: int
+    account_id: int
+    game_id: int | None
+    rom_id: int | None
+    title: str
+    console_id: int
+    emulator: str
+    started_at: datetime
+    duration_seconds: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GameList:
     id: int
     account_id: int

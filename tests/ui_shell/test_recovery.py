@@ -220,6 +220,7 @@ class StartupRecoveryTests(FoundationTest):
         with closing(sqlite3.connect(self.backup)) as db:
             db.execute("DROP TABLE game_detail_achievement")
             db.execute("DROP TABLE game_detail")
+            db.execute("DROP TABLE play_session")
             db.execute("PRAGMA user_version=28")
             db.commit()
         os.utime(self.backup, (1_000_000, 1_000_000))

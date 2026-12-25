@@ -139,7 +139,7 @@ class BackupRestoreTests(FoundationTest):
         self.assertIsNone(restore_offline(backup, target))
         self.assertEqual(backup.read_bytes(), backup_bytes)
         with closing(sqlite3.connect(target)) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 30)
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(db.execute(
                 "SELECT username FROM account").fetchall(), [("Alice",)])
@@ -261,6 +261,7 @@ class BackupRestoreTests(FoundationTest):
             db.execute("DROP TABLE game_detail")
             db.execute("DROP TABLE metadata_fetch")
             db.execute("DROP TABLE credential_deletion")
+            db.execute("DROP TABLE play_session")
             db.execute("PRAGMA user_version=26")
             db.commit()
         self.add_account("Bob")
@@ -277,7 +278,7 @@ class BackupRestoreTests(FoundationTest):
         database = Database(old_target)
         database.initialize()
         with database.transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 30)
             self.assertEqual(db.execute("SELECT username FROM account").fetchone()[0], "Alice")
         self.assertEqual(len(list(self.paths.backups.glob("*.db"))), 5)
         with closing(sqlite3.connect(safety_copy)) as db:

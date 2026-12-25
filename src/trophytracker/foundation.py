@@ -14,6 +14,7 @@ from .paths import AppPaths
 from .preferences import Preferences
 from .progress import Progress
 from .roms import Roms
+from .sessions import Sessions
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +31,7 @@ class Foundation:
     maintenance: DatabaseMaintenance
     jobs: Jobs
     import_store: ImportStore
+    sessions: Sessions
 
 
 def open_foundation(paths: AppPaths, *, vault: Vault | None = None,
@@ -40,4 +42,5 @@ def open_foundation(paths: AppPaths, *, vault: Vault | None = None,
     accounts.reconcile()
     return Foundation(paths, database, accounts, Preferences(database), Lists(database),
                       Catalog(database), Progress(database), Roms(database, paths),
-                      Emulators(database), DatabaseMaintenance(database), Jobs(), ImportStore(database))
+                      Emulators(database), DatabaseMaintenance(database), Jobs(), ImportStore(database),
+                      Sessions(database))
