@@ -107,7 +107,7 @@ class LaunchSessionTests(FoundationTest):
         self.configure()
         result = self.launch.play_copy(self.alice, copy.id)
         argv, process = self.spawned[0]
-        self.assertEqual(argv, ("/opt/emu", str(copy.path)))
+        self.assertEqual(argv, (str(Path("/opt/emu")), str(copy.path)))
         self.assertTrue(process.waiting.wait(5))
         self.assertEqual(process.waits, 1)
         self.assertEqual(process.polls, 0)
