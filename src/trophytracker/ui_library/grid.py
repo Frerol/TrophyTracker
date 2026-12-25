@@ -11,6 +11,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QToolTip
 
+from ..console_names import console_name
 from ..domain import LibraryEntry
 from .covers import CoverCache
 from .formatting import (
@@ -112,7 +113,7 @@ class CoverGrid(QAbstractScrollArea):
         return self._selected
 
     def console_name(self, console_id: int) -> str:
-        return self._console_names.get(console_id, f"Console {console_id}")
+        return console_name(console_id, self._console_names.get(console_id))
 
     def set_data(self, entries: Sequence[LibraryEntry], console_names: Mapping[int, str],
                  configured_consoles: set[int] | frozenset[int], *,

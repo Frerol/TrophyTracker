@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import re
 import sqlite3
 
+from .console_names import OFFLINE_CONSOLE_NAMES, console_name, ensure_console, is_placeholder
 from .database import Database, read_time, timestamp
 from .domain import (Achievement, CatalogFilter, CatalogRow, Completion, Console, Game,
                      GameType, MetadataFetch, MetadataKind, Outcome)
@@ -13,6 +14,8 @@ BROWSABLE = "g.has_achievements=1 AND g.console_id NOT IN (101,102) AND instr(lo
 BLOCKED = """NOT EXISTS(SELECT 1 FROM membership m JOIN game_list l ON l.id=m.list_id
                          WHERE l.account_id=? AND l.blocked=1 AND m.game_id=g.id)"""
 _COMPLETION = "c.game_id AS completion_id,c.percentage,c.award,c.unlocked,c.total,c.synced_at"
+_LIST_PREFIX = "catalog.game_list."
+_REGISTRY = "catalog.console_registry"
 
 
 def _game(row: sqlite3.Row) -> Game:
@@ -52,12 +55,68 @@ class Catalog:
         with self._db.transaction(write=True) as db:
             db.executemany(
                 """INSERT INTO console VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET
-                name=excluded.name,icon=COALESCE(excluded.icon,console.icon)""",
-                ((item.id, item.name, item.icon) for item in consoles))
+                name=CASE WHEN ? THEN console.name ELSE excluded.name END,
+                icon=COALESCE(excluded.icon,console.icon)""",
+                ((item.id, console_name(item.id, item.name), item.icon,
+                  is_placeholder(item.id, item.name)) for item in consoles))
 
     def consoles(self) -> tuple[Console, ...]:
         with self._db.transaction() as db:
-            return tuple(Console(*row) for row in db.execute("SELECT * FROM console ORDER BY name COLLATE NOCASE,id"))
+            consoles = (Console(row["id"], console_name(row["id"], row["name"]), row["icon"])
+                        for row in db.execute("SELECT id,name,icon FROM console"))
+            return tuple(sorted(consoles, key=lambda item: (item.name.casefold(), item.id)))
+
+    def save_registry(self, consoles: tuple[Console, ...]) -> None:
+        with self._db.transaction(write=True) as db:
+            self.save_consoles(consoles)
+            db.execute("INSERT OR REPLACE INTO global_pref VALUES (?,?)",
+                       (_REGISTRY, ",".join(str(item.id) for item in consoles)))
+
+    def registry_ids(self) -> tuple[int, ...]:
+        with self._db.transaction() as db:
+            row = db.execute("SELECT value FROM global_pref WHERE key=?", (_REGISTRY,)).fetchone()
+        return tuple(dict.fromkeys(int(value) for value in row[0].split(",") if value.isdecimal())) if row else ()
+
+    def list_coverage(self) -> frozenset[int]:
+        with self._db.transaction() as db:
+            ids = {row[0] for row in db.execute("SELECT DISTINCT console_id FROM game WHERE catalog_sync IS NOT NULL")}
+            ids.update(int(row[0][len(_LIST_PREFIX):]) for row in db.execute(
+                "SELECT key FROM global_pref WHERE key GLOB ?", (_LIST_PREFIX + "[0-9]*",))
+                if row[0][len(_LIST_PREFIX):].isdecimal())
+        return frozenset(ids)
+
+    def console_list_fetched_at(self, console_id: int) -> datetime | None:
+        with self._db.transaction() as db:
+            row = db.execute("SELECT value FROM global_pref WHERE key=?", (f"{_LIST_PREFIX}{console_id}",)).fetchone()
+        return read_time(row[0]) if row else None
+
+    def system_console_ids(self, account_id: int) -> tuple[int, ...]:
+        with self._db.transaction() as db:
+            return tuple(row[0] for row in db.execute(
+                """SELECT console_id FROM emulator
+                UNION SELECT console_id FROM folder WHERE account_id=? AND console_id IS NOT NULL
+                UNION SELECT console_id FROM rom WHERE account_id=? ORDER BY console_id""", (account_id, account_id)))
+
+    def save_console_list(self, console_id: int, entries: tuple[tuple[Game, tuple[str, ...]], ...],
+                          checked_at: datetime) -> None:
+        with self._db.transaction(write=True) as db:
+            ensure_console(db, console_id)
+            self.save_games(game for game, _ in entries)
+            for game, hashes in entries:
+                self.replace_hashes(game.id, hashes, checked_at)
+            db.execute("INSERT OR REPLACE INTO global_pref VALUES (?,?)",
+                       (f"{_LIST_PREFIX}{console_id}", timestamp(checked_at)))
+
+    def console_name(self, console_id: int, fallback: str | None = None) -> str:
+        with self._db.transaction() as db:
+            row = db.execute("SELECT name FROM console WHERE id=?", (console_id,)).fetchone()
+        stored = row["name"] if row else None
+        return console_name(console_id, fallback if is_placeholder(console_id, stored) else stored)
+
+    def configurable_consoles(self) -> tuple[Console, ...]:
+        consoles = {key: Console(key, name) for key, name in OFFLINE_CONSOLE_NAMES.items()}
+        consoles.update((item.id, item) for item in self.consoles())
+        return tuple(sorted(consoles.values(), key=lambda item: (item.name.casefold(), item.id)))
 
     def save_games(self, games: Iterable[Game]) -> None:
         with self._db.transaction(write=True) as db:
@@ -140,7 +199,7 @@ class Catalog:
             db.create_function("casefold", 1, str.casefold, deterministic=True)
             return tuple(map(_catalog_row, db.execute(
                 f"""SELECT g.*,{_COMPLETION} FROM game g
-                LEFT JOIN completion c ON c.game_id=g.id AND c.account_id=?
+                LEFT JOIN completion c ON c.game_id=g.id AND c.account_id=? AND c.unlocked>0
                 WHERE g.console_id=101 ORDER BY (COALESCE(c.unlocked,0)>0) DESC,
                 CASE WHEN c.unlocked>0 THEN c.percentage END DESC,casefold(g.title),g.id""", (account_id,))))
 

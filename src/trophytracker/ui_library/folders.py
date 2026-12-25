@@ -11,10 +11,12 @@ from PySide6.QtWidgets import (
     QMessageBox, QVBoxLayout, QWidget,
 )
 
+from ..console_names import console_name
 from ..domain import RomFolder
 from ..errors import BusyError, Cancelled, TrackerError
 from ..jobs import Cancellation
 from ..ui_shell.components import Button, FlowLayout, label
+from ..ui_shell.path_text import display_path
 from ..ui_shell.ports import Display, Services, ShellPort
 
 if TYPE_CHECKING:
@@ -37,6 +39,7 @@ class FoldersDialog(QDialog):
         self._display = shell.display()
         self._account = self._display.account
         self._folders: dict[int, RomFolder] = {}
+        self._home: Path | None = None
         self._console_names: dict[int, str] = {}
         self._delegate: ScanDelegate | None = None
         self._loaded = False
@@ -106,26 +109,27 @@ class FoldersDialog(QDialog):
     def _mark_closed(self, *_: object) -> None:
         self._closed = True
 
+    def _current(self) -> bool:
+        return not self._closed and self._display.matches(self._shell.display())
+
     def _reload_data(self) -> None:
         account_id = self._account.id if self._account is not None else None
         services = self._services
 
         def work(token: Cancellation):
             token.check()
-            names: dict[int, str] = {}
-            for console in services.foundation.catalog.consoles():
-                names[console.id] = console.name
-            for console in services.launch.configurable_consoles():
-                names.setdefault(console.id, console.name)
+            names = {console.id: console.name
+                     for console in services.foundation.catalog.configurable_consoles()}
             folders = (services.foundation.roms.folders(account_id)
                        if account_id is not None else ())
             token.check()
-            return names, folders
+            read_home = getattr(services.launch, "home_directory", None)
+            return names, folders, read_home() if read_home else None
 
-        def complete(data: tuple[dict[int, str], tuple[RomFolder, ...]]) -> None:
-            if self._closed:
+        def complete(data: tuple[dict[int, str], tuple[RomFolder, ...], Path | None]) -> None:
+            if not self._current():
                 return
-            names, folders = data
+            names, folders, self._home = data
             self._console_names = names
             self._folders = {folder.id: folder for folder in folders}
             self._loaded = True
@@ -133,10 +137,10 @@ class FoldersDialog(QDialog):
             self._fill_folders()
 
         def failed(error: TrackerError) -> None:
-            if not self._closed and not isinstance(error, Cancelled):
+            if self._current() and not isinstance(error, Cancelled):
                 QMessageBox.warning(self, "ROM folders", str(error))
 
-        self._shell.submit(work, complete, failed)
+        self._shell.submit(work, complete, failed, display=self._display)
 
     def _fill_consoles(self) -> None:
         selected = self.console.currentData()
@@ -160,13 +164,12 @@ class FoldersDialog(QDialog):
         self.folder_list.clear()
         for folder in sorted(self._folders.values(), key=lambda item: (str(item.path).casefold(), item.id)):
             if folder.console_id is None:
-                console_name = "Any console"
+                name = "Any console"
             else:
-                console_name = self._console_names.get(folder.console_id,
-                                                       f"Console {folder.console_id}")
-            item = QListWidgetItem(f"{console_name}: {folder.path}")
+                name = console_name(folder.console_id, self._console_names.get(folder.console_id))
+            item = QListWidgetItem(f"{name}: {display_path(folder.path, self._home)}")
             item.setData(Qt.ItemDataRole.UserRole, folder.id)
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{console_name}: {folder.path}")
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name}: {folder.path}")
             self.folder_list.addItem(item)
             if folder.id == selected_id:
                 self.folder_list.setCurrentItem(item)
@@ -182,6 +185,8 @@ class FoldersDialog(QDialog):
         QMessageBox.warning(self, title, message)
 
     def _add_folder(self) -> None:
+        if not self._current():
+            return
         if self._account is None:
             self._warning("Choose an account before adding ROM folders.")
             return
@@ -190,27 +195,50 @@ class FoldersDialog(QDialog):
             self._warning("Select a console before adding a folder.")
             return
         directory = QFileDialog.getExistingDirectory(self, "Choose ROM folder")
-        if not directory:
+        if not directory or not self._current():
             return
         account_id = self._account.id
         roms = self._services.foundation.roms
         path = Path(directory)
 
-        def work(token: Cancellation) -> RomFolder:
-            token.check()
-            return roms.save_folder(account_id, path, console_id)
+        foundation = self._services.foundation
+        self.add_button.setEnabled(False)
 
-        def complete(_: RomFolder) -> None:
-            if self._closed:
+        def work(token: Cancellation) -> tuple[RomFolder, bool]:
+            with foundation.database.transaction(write=True):
+                token.check()
+                folder = roms.save_folder(account_id, path, console_id, allow_reassignment=False)
+                missing_emulator = foundation.emulators.get(console_id) is None
+                token.check()
+                return folder, missing_emulator
+
+        def complete(result: tuple[RomFolder, bool]) -> None:
+            if not self._current():
                 return
+            self.add_button.setEnabled(True)
+            folder, missing_emulator = result
+            self._folders[folder.id] = folder
+            self._fill_folders()
             self._shell.notify_changes(frozenset({"roms"}))
-            self._refresh_folders()
+            if not missing_emulator or self.console.currentData() != console_id:
+                return
+            name = console_name(console_id, self._console_names.get(console_id))
+            choice = QMessageBox.question(
+                self, "Configure emulator",
+                f"Folder added for {name}. Configure an emulator for this system now?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if choice == QMessageBox.StandardButton.Yes and self._current():
+                self.accept()
+                self._shell.configure_emulator(console_id)
 
         def failed(error: TrackerError) -> None:
-            if not self._closed and not isinstance(error, Cancelled):
-                self._warning(str(error))
+            if self._current():
+                self.add_button.setEnabled(True)
+                if not isinstance(error, Cancelled):
+                    self._warning(str(error))
 
-        self._shell.submit(work, complete, failed)
+        self._shell.submit(work, complete, failed, display=self._display)
 
     def _refresh_folders(self) -> None:
         if self._account is None:
@@ -223,20 +251,20 @@ class FoldersDialog(QDialog):
             return roms.folders(account_id)
 
         def complete(folders: tuple[RomFolder, ...]) -> None:
-            if self._closed:
+            if not self._current():
                 return
             self._folders = {folder.id: folder for folder in folders}
             self._fill_folders()
 
         def failed(error: TrackerError) -> None:
-            if not self._closed and not isinstance(error, Cancelled):
+            if self._current() and not isinstance(error, Cancelled):
                 self._warning(str(error))
 
-        self._shell.submit(work, complete, failed)
+        self._shell.submit(work, complete, failed, display=self._display)
 
     def _remove_selected(self) -> None:
         item = self.folder_list.currentItem()
-        if item is None:
+        if item is None or not self._current():
             return
         if self._account is None:
             self._warning("Choose an account before removing ROM folders.")
@@ -250,23 +278,23 @@ class FoldersDialog(QDialog):
             roms.remove_folder(account_id, folder_id)
 
         def complete(_: None) -> None:
-            if self._closed:
+            if not self._current():
                 return
             self._shell.notify_changes(frozenset({"roms"}))
             self._refresh_folders()
 
         def failed(error: TrackerError) -> None:
-            if not self._closed and not isinstance(error, Cancelled):
+            if self._current() and not isinstance(error, Cancelled):
                 self._warning(str(error))
 
-        self._shell.submit(work, complete, failed)
+        self._shell.submit(work, complete, failed, display=self._display)
 
     def _close_for_scan(self) -> None:
         self.accept()
 
     def _scan_selected(self) -> None:
         item = self.folder_list.currentItem()
-        if item is None:
+        if item is None or not self._current():
             return
         folder_id = int(item.data(Qt.ItemDataRole.UserRole))
         self._close_for_scan()
@@ -276,6 +304,8 @@ class FoldersDialog(QDialog):
             self._fallback_scan(folder_id=folder_id)
 
     def _scan_file(self) -> None:
+        if not self._current():
+            return
         if self._account is None:
             self._warning("Choose an account before scanning a ROM file.")
             return
@@ -285,7 +315,7 @@ class FoldersDialog(QDialog):
             return
         filename, _ = QFileDialog.getOpenFileName(
             self, "Choose ROM file", "", "All files (*)")
-        if not filename:
+        if not filename or not self._current():
             return
         path = Path(filename)
         self._close_for_scan()
@@ -310,7 +340,7 @@ class FoldersDialog(QDialog):
             self._shell.notify_changes(frozenset({"roms", "artwork"}))
 
         def failed(error: TrackerError) -> None:
-            if not self._closed and not isinstance(error, Cancelled):
+            if self._current() and not isinstance(error, Cancelled):
                 QMessageBox.warning(self, name, str(error))
 
         try:

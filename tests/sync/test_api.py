@@ -1,14 +1,18 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 import logging
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import traceback
 import unittest
+from unittest.mock import patch
 
 import requests
 
 from trophytracker.domain import Account, Credentials
-from trophytracker.errors import AuthenticationError, Cancelled, RateLimitError, RequestError
-from trophytracker.jobs import Cancellation
+from trophytracker.errors import AuthenticationError, Cancelled, NotFoundError, RateLimitError, RequestError
+from trophytracker.jobs import Cancellation, JobProgress, Jobs, JobState
 from trophytracker.sync import WebApi
 
 NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
@@ -49,7 +53,12 @@ class WebApiTest(unittest.TestCase):
         self.token = VirtualToken()
         self.responses = []
         self.calls = []
-        self.api = WebApi(lambda: self, monotonic=lambda: self.token.now, clock=lambda: NOW)
+        self.wall = NOW
+        self.api = self.make_api()
+
+    def make_api(self, path=None, **kwargs):
+        return WebApi(lambda: self, monotonic=lambda: self.token.now,
+                      clock=lambda: self.wall + timedelta(seconds=self.token.now), cooldown_path=path, **kwargs)
 
     def get(self, url, **kwargs):
         self.calls.append((self.token.now, url, kwargs))
@@ -89,7 +98,7 @@ class WebApiTest(unittest.TestCase):
                 allow_retry.wait()
 
         self.api = WebApi(Session, monotonic=lambda: self.token.now, clock=lambda: NOW)
-        self.responses = [Response(429, hint="10"), Response(payload={}), Response(payload={})]
+        self.responses = [Response(429, hint="30"), Response(payload={}), Response(payload={})]
         bulk_result = []
 
         def bulk():
@@ -100,33 +109,185 @@ class WebApiTest(unittest.TestCase):
         try:
             self.assertTrue(hash_waiting.wait(2))
             self.token.now = 0.1
+            with self.assertRaises(RateLimitError):
+                self.api.get("API_GetUserSummary.php", CREDENTIALS, {}, self.token)
+            self.assertEqual(len(self.calls), 1)
+            self.token.now = 30
             self.api.get("API_GetUserSummary.php", CREDENTIALS, {}, self.token)
-            self.assertEqual([call[0] for call in self.calls], [0, 10])
-            self.token.now = 10.3
+            self.token.now = 30.3
         finally:
             allow_retry.set()
             worker.join(2)
         self.assertEqual(bulk_result, [{}])
-        self.assertEqual(self.calls[-1][0], 10.3)
+        self.assertEqual(self.calls[-1][0], 30.3)
         self.assertEqual(len(session_ids), 2)
 
-    def test_sync_03_shared_cooldown_accepts_seconds_date_and_caps_delay(self):
-        cases = [("10", 10), ("Wed, 23 Dec 2026 12:00:15 GMT", 15), ("240", 120),
-                 ("invalid", 0.3), ("Wed, 23 Dec 2026 11:59:00 GMT", 0.3)]
-        for hint, expected in cases:
+    def test_long_cooldown_survives_restart_and_uses_whole_hint(self):
+        """PLAN-NET-2: seconds and HTTP dates persist across restarts and accounts."""
+        for seconds, date_form in ((600, False), (86400, True)):
+            with self.subTest(seconds=seconds), TemporaryDirectory() as directory:
+                self.setUp()
+                path = Path(directory) / "cooldown"
+                self.api = self.make_api(path)
+                hint = format_datetime(NOW + timedelta(seconds=seconds), usegmt=True) if date_form else str(seconds)
+                self.responses = [Response(429, hint=hint), Response(payload={})]
+                with self.assertLogs("trophytracker.sync.api") as logs, self.assertRaises(RateLimitError) as result:
+                    self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)
+                self.assertEqual(result.exception.retry_seconds, seconds)
+                local = (NOW + timedelta(seconds=seconds)).astimezone()
+                self.assertIn(local.strftime("%Y-%m-%d %H:%M:%S"), str(result.exception))
+                self.assertIn("HTTP 429", logs.output[0])
+                self.assertNotIn("https://", logs.output[0])
+                self.assertNotIn(KEY, logs.output[0])
+                self.assertNotIn(KEY, path.read_text(encoding="ascii"))
+                self.assertEqual(self.token.waits, [])
+
+                self.token.now = 15
+                restarted = self.make_api(path)
+                other = Credentials(Account(2, "Other"), "another-secret")
+                for endpoint in ("API_GetUserSummary.php", "API_GetUsersIFollow.php",
+                                 "API_GetGameInfoAndUserProgress.php", ENDPOINT):
+                    with self.assertRaises(RateLimitError) as blocked:
+                        restarted.get(endpoint, other, {}, self.token, bulk=endpoint == ENDPOINT)
+                    self.assertEqual(blocked.exception.retry_seconds, seconds - 15)
+                self.assertFalse(restarted.artwork_allowed())
+                self.token.now = seconds - 0.1
+                with self.assertRaises(RateLimitError):
+                    restarted.get(ENDPOINT, other, {}, self.token)
+                self.assertEqual(len(self.calls), 1)
+                self.token.now = seconds
+                restarted.get(ENDPOINT, other, {}, self.token)
+                self.assertEqual([call[0] for call in self.calls], [0, seconds])
+                self.assertTrue(restarted.artwork_allowed())
+
+    def test_clock_change_cannot_shorten_wait_during_session_or_restart(self):
+        """PLAN-NET-2: an in-session jump and a same-boot restart both use elapsed time."""
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "cooldown"
+            self.api = self.make_api(path)
+            self.responses = [Response(429, hint="600"), Response(payload={})]
+            with self.assertRaises(RateLimitError):
+                self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)
+            self.wall += timedelta(days=1)
+            self.token.now = 100
+            with self.assertRaises(RateLimitError):
+                self.api.get(ENDPOINT, CREDENTIALS, {}, self.token)
+            self.api = self.make_api(path)
+            with self.assertRaises(RateLimitError) as result:
+                self.api.get(ENDPOINT, CREDENTIALS, {}, self.token)
+            self.assertEqual(result.exception.retry_seconds, 500)
+            self.wall -= timedelta(days=2)
+            self.api = self.make_api(path)
+            with self.assertRaises(RateLimitError) as result:
+                self.api.get(ENDPOINT, CREDENTIALS, {}, self.token)
+            self.assertEqual(result.exception.retry_seconds, 500)
+            self.token.now = 600
+            self.api.get(ENDPOINT, CREDENTIALS, {}, self.token)
+            self.assertEqual([call[0] for call in self.calls], [0, 600])
+
+    def test_account_removed_during_short_wait_aborts_retry(self):
+        """PLAN-NET-2 and SYNC-42: the client rechecks account ownership after waiting."""
+        removed = False
+
+        def account(account_id):
+            if removed:
+                raise NotFoundError("Account removed")
+
+        def waiting(message):
+            nonlocal removed
+            if message is not None:
+                removed = True
+
+        self.api = self.make_api(check_account=account)
+        self.token._report_wait = waiting
+        self.responses = [Response(429, hint="30")]
+        with self.assertRaises(NotFoundError):
+            self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_invalid_hints_use_backoff_and_http_date_can_use_server_clock(self):
+        """PLAN-NET-2: invalid, expired and absurd hints use fallback pacing."""
+        for hint in ("invalid", "0", "-9", "9" * 140, "99999999999",
+                     "Wed, 23 Dec 2026 11:59:00 GMT"):
             with self.subTest(hint=hint):
                 self.setUp()
-                self.responses = [Response(429, hint=hint), Response(payload={})]
-                with self.assertLogs("trophytracker.sync.api"), self.assertRaises(RateLimitError):
+                self.responses = [Response(429, hint=hint)]
+                with self.assertRaises(RateLimitError) as result:
                     self.api.get(ENDPOINT, CREDENTIALS, {}, self.token)
-                self.api.get("API_GetUserSummary.php", CREDENTIALS, {}, self.token)
-                self.assertEqual([call[0] for call in self.calls], [0, expected])
+                self.assertEqual(result.exception.retry_seconds, 1)
+        self.setUp()
+        self.wall += timedelta(hours=2)
+        response = Response(429, hint="Wed, 23 Dec 2026 12:10:00 GMT")
+        response.headers["Date"] = "Wed, 23 Dec 2026 12:00:00 GMT"
+        self.responses = [response]
+        with self.assertRaises(RateLimitError) as result:
+            self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)
+        self.assertEqual(result.exception.retry_seconds, 600)
+
+    def test_short_wait_is_reported_and_resumes_after_thirty_seconds(self):
+        """PLAN-NET-2, SYNC-40: a short wait is visible and held within the job."""
+        messages = []
+        self.token._report_wait = messages.append
+        self.responses = [Response(429, hint="30"), Response(payload={})]
+        self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)
+        self.assertEqual(self.token.waits, [30])
+        self.assertIn("Waiting for RetroAchievements", messages[0])
+        self.assertIsNone(messages[1])
+        self.assertEqual([call[0] for call in self.calls], [0, 30])
+
+    def test_cancel_and_shutdown_interrupt_reported_wait(self):
+        """PLAN-NET-2, SYNC-41: cancel and close stop a held wait without another GET."""
+        for close in (False, True):
+            with self.subTest(close=close):
+                self.setUp()
+                requesting = Event()
+                allow_response = Event()
+                jobs = Jobs()
+                self.addCleanup(jobs.shutdown)
+
+                def fetch(ctx):
+                    ctx.report(JobProgress("Hashes", 1, 3))
+                    return self.api.get(ENDPOINT, CREDENTIALS, {}, ctx.token, bulk=True)
+
+                response = Response(429, hint="30")
+
+                def transport(url, **options):
+                    self.calls.append(url)
+                    requesting.set()
+                    allow_response.wait(2)
+                    return response
+
+                self.api = WebApi(lambda: type("Session", (), {"get": staticmethod(transport)})(),
+                                  monotonic=lambda: 0, clock=lambda: NOW)
+                with self.assertLogs("trophytracker.sync.api"):
+                    handle = jobs.start("Hashes", 1, fetch)
+                    self.assertTrue(requesting.wait(2))
+                    waiting = Event()
+                    original_wait = Cancellation.wait
+
+                    def wait(token, seconds):
+                        self.assertEqual(seconds, 30)
+                        waiting.set()
+                        original_wait(token, seconds)
+
+                    with patch.object(Cancellation, "wait", wait):
+                        allow_response.set()
+                        self.assertTrue(waiting.wait(2))
+                        active = jobs.active()
+                        self.assertEqual(active.progress.completed, 1)
+                        self.assertIn("Waiting for RetroAchievements", active.progress.detail)
+                        jobs.shutdown() if close else handle.cancel()
+                        with self.assertRaises(Cancelled):
+                            handle.result(2)
+                self.assertEqual(len(self.calls), 1)
+                self.assertEqual(jobs.updates()[-1].state, JobState.CANCELLED)
 
     def test_sync_03_04_bulk_backoff_and_attempt_cap(self):
         self.responses = [Response(429)] * 4
-        with self.assertLogs("trophytracker.sync.api"), self.assertRaises(RateLimitError):
+        with self.assertLogs("trophytracker.sync.api"), self.assertRaises(RateLimitError) as result:
             self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)
         self.assertEqual([call[0] for call in self.calls], [0, 1, 3, 7])
+        self.assertEqual(result.exception.retry_seconds, 4)
         self.setUp()
         self.responses = [Response(429, hint="10"), Response(payload={})]
         self.api.get(ENDPOINT, CREDENTIALS, {}, self.token, bulk=True)

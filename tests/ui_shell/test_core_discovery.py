@@ -10,7 +10,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-from trophytracker.domain import Console, EmulatorConfig
+from trophytracker.domain import EmulatorConfig
 from trophytracker.foundation import open_foundation
 from trophytracker.jobs import Cancellation
 from trophytracker.launch import (
@@ -20,6 +20,7 @@ from trophytracker.launch.cores import discover_cores
 from trophytracker.paths import AppPaths
 from trophytracker.ui_shell import Page, Services, create_settings
 from trophytracker.ui_shell.discovery import DiscoveryDialog
+from trophytracker.ui_shell.path_text import display_path
 from trophytracker.ui_shell.window import MainWindow, WindowState
 from tests.support import FakeVault
 
@@ -34,13 +35,8 @@ class FakeLaunch:
         self.discover_result = DiscoveryResult((), False)
         self._lock = Lock()
 
-    def configurable_consoles(self) -> tuple[Console, ...]:
-        return (
-            Console(3, "Super Nintendo"),
-            Console(5, "Game Boy Advance"),
-            Console(12, "PlayStation"),
-            Console(18, "Nintendo DS"),
-        )
+    def home_directory(self) -> Path:
+        return self.home
 
     def discover(self, console_id, token: Cancellation, *, root=None, publish=None):
         return self.discover_result
@@ -91,8 +87,11 @@ class CoreSettingsTests(unittest.TestCase):
         self.window.show()
         self.addCleanup(self.close_window)
         self.window.navigate("settings")
-        self.emulator = self.window._pages["settings"].emulators
-        self.poll(lambda: self.emulator.console.count() == 5)
+        settings = self.window._pages["settings"]
+        settings.systems.add.click()
+        self.editor = settings.systems._editor
+        self.emulator = self.editor.emulator
+        self.poll(lambda: self.editor.fields.isEnabled())
         self.poll(lambda: self.window._dispatcher.idle)
 
     def page_factory(self, services, shell):
@@ -146,7 +145,7 @@ class CoreSettingsTests(unittest.TestCase):
         )
         self.select_console(3)
         self.emulator.executable.setText(str(self.root / "retroarch"))
-        self.poll(lambda: self.emulator.core.text() == str(core))
+        self.poll(lambda: self.emulator.core.text() == display_path(core, self.home))
         self.assertFalse(self.emulator.core_choices.isHidden())
         self.assertEqual(self.emulator.core_choices.count(), 2)
         self.assertEqual(self.emulator.core_choices.itemText(1), "Snes9x")
@@ -172,7 +171,7 @@ class CoreSettingsTests(unittest.TestCase):
         self.select_console(5)
         self.emulator.executable.setText(str(self.root / "flatpak"))
         self.emulator._set_flatpak("org.libretro.RetroArch", "user")
-        self.poll(lambda: self.emulator.core.text() == str(core))
+        self.poll(lambda: self.emulator.core.text() == display_path(core, self.home))
         self.assertTrue(any(
             call[2] == "org.libretro.RetroArch" for call in self.launch.calls
         ))
@@ -196,7 +195,7 @@ class CoreSettingsTests(unittest.TestCase):
         )
         self.select_console(3)
         self.emulator.executable.setText(str(self.root / "retroarch"))
-        self.poll(lambda: self.emulator.core.text() == str(snes))
+        self.poll(lambda: self.emulator.core.text() == display_path(snes, self.home))
         self.assertEqual(self.emulator.core_choices.count(), 3)
 
         self.select_console(12)
@@ -235,21 +234,25 @@ class CoreSettingsTests(unittest.TestCase):
             cores, info, "snes9x_libretro", "Snes9x",
             "Nintendo - Super Nintendo Entertainment System",
         )
-        saved = Path("/saved/core.so")
+        saved = self.root / "saved" / "core.so"
         self.foundation.emulators.save(EmulatorConfig(
             3, self.root / "retroarch", core=saved,
         ))
-        self.select_console(3)
+        self.editor.reject()
+        self.window.configure_emulator(3)
+        self.editor = self.window._pages["settings"].systems._editor
+        self.emulator = self.editor.emulator
         self.poll(lambda: not self.emulator.core_choices.isHidden())
         self.poll(lambda: self.window._dispatcher.idle)
-        self.assertNotEqual(self.emulator.core.text(), str(default))
+        self.assertNotEqual(self.emulator.core.text(), display_path(default, self.home))
         self.assertEqual(self.emulator.core.text(), str(saved))
 
     def test_find_retroarch_again_keeps_valid_core(self) -> None:
         """LIB-44, GUI-SET-4: choosing RetroArch again in Find does not discard a core."""
         self.select_console(3)
         self.emulator.executable.setText(str(self.root / "retroarch"))
-        self.emulator.core.setText("/saved/core.so")
+        saved = self.root / "saved" / "core.so"
+        self.emulator.core.setText(str(saved))
         self.emulator._set_flatpak("org.libretro.RetroArch", "user")
         candidate = EmulatorCandidate(
             "RetroArch", self.root / "retroarch", True,
@@ -259,9 +262,8 @@ class CoreSettingsTests(unittest.TestCase):
         dialog = self.emulator.findChild(DiscoveryDialog)
         self.poll(lambda: dialog.results.count() == 1)
         dialog.use.click()
-        self.poll(lambda: self.emulator.core_status.isHidden() or True)
         self.poll(lambda: self.window._dispatcher.idle)
-        self.assertEqual(self.emulator.core.text(), "/saved/core.so")
+        self.assertEqual(self.emulator.core.text(), str(saved))
         self.assertTrue(self.emulator.flatpak_info.isHidden())
 
     def test_stale_core_result_is_dropped_after_executable_or_console_changes(self) -> None:
@@ -311,10 +313,10 @@ class CoreSettingsTests(unittest.TestCase):
         self.emulator.executable.setText(str(first_executable))
         self.poll(started.is_set)
         self.emulator.executable.setText(str(second_executable))
-        self.poll(lambda: self.emulator.core.text() == str(second_core))
+        self.poll(lambda: self.emulator.core.text() == display_path(second_core, self.home))
         release.set()
         self.poll(lambda: self.window._dispatcher.idle)
-        self.assertEqual(self.emulator.core.text(), str(second_core))
+        self.assertEqual(self.emulator.core.text(), display_path(second_core, self.home))
         self.assertNotEqual(first_core, second_core)
         self.assertIn("bsnes", [
             self.emulator.core_choices.itemText(index)
@@ -342,10 +344,10 @@ class CoreSettingsTests(unittest.TestCase):
         self.launch.gates.pop(str(executable), None)
         self.select_console(5, wait_for_idle=False)
         self.emulator.executable.setText(str(executable))
-        self.poll(lambda: self.emulator.core.text() == str(gba))
+        self.poll(lambda: self.emulator.core.text() == display_path(gba, self.home))
         release.set()
         self.poll(lambda: self.window._dispatcher.idle)
-        self.assertEqual(self.emulator.core.text(), str(gba))
+        self.assertEqual(self.emulator.core.text(), display_path(gba, self.home))
         self.assertNotEqual(snes, gba)
 
     def test_typing_and_paste_work_and_typed_core_survives_discovery(self) -> None:
@@ -370,7 +372,7 @@ class CoreSettingsTests(unittest.TestCase):
         self.poll(lambda: not self.emulator.core_choices.isHidden())
         self.poll(lambda: self.window._dispatcher.idle)
         self.assertEqual(self.emulator.core.text(), "/typed/core.so")
-        self.assertNotEqual(self.emulator.core.text(), str(core))
+        self.assertNotEqual(self.emulator.core.text(), display_path(core, self.home))
 
         self.emulator.core.selectAll()
         QApplication.clipboard().setText("/pasted/core.so")

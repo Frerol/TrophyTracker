@@ -9,7 +9,6 @@ from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from trophytracker.domain import Console
 from trophytracker.foundation import open_foundation
 from trophytracker.jobs import Cancellation
 from trophytracker.launch import (
@@ -19,6 +18,7 @@ from trophytracker.launch.cores import discover_cores
 from trophytracker.paths import AppPaths
 from trophytracker.ui_shell import Page, Services, create_settings
 from trophytracker.ui_shell.discovery import DiscoveryDialog
+from trophytracker.ui_shell.path_text import display_path
 from trophytracker.ui_shell.window import MainWindow, WindowState
 from tests.support import FakeVault
 
@@ -28,12 +28,8 @@ class FakeLaunch:
         self.home = home
         self.discover_result = DiscoveryResult((), False)
 
-    def configurable_consoles(self) -> tuple[Console, ...]:
-        return (
-            Console(3, "Super Nintendo"),
-            Console(12, "PlayStation"),
-            Console(19, "Wii"),
-        )
+    def home_directory(self) -> Path:
+        return self.home
 
     def discover(self, console_id, token: Cancellation, *, root=None, publish=None):
         return self.discover_result
@@ -75,8 +71,11 @@ class EmuDeckSettingsTests(unittest.TestCase):
         self.window.show()
         self.addCleanup(self.close_window)
         self.window.navigate("settings")
-        self.emulator = self.window._pages["settings"].emulators
-        self.poll(lambda: self.emulator.console.count() == 4)
+        settings = self.window._pages["settings"]
+        settings.systems.add.click()
+        self.editor = settings.systems._editor
+        self.emulator = self.editor.emulator
+        self.poll(lambda: self.editor.fields.isEnabled())
         self.poll(lambda: self.window._dispatcher.idle)
 
     def page_factory(self, services, shell):
@@ -161,7 +160,8 @@ class EmuDeckSettingsTests(unittest.TestCase):
         self.assertIn("EmuDeck launcher", first)
         self.assertIn("recommended", first)
         self.assertIn("libretro core required", first)
-        self.assertIn(str(launcher_path), first)
+        self.assertIn(display_path(launcher_path, self.home), first)
+        self.assertIn(str(launcher_path), dialog.results.item(0).toolTip())
         self.assertNotIn("EmuDeck launcher", second)
         self.assertNotIn("recommended", second)
         self.assertEqual(dialog.results.currentRow(), 0)
@@ -184,7 +184,7 @@ class EmuDeckSettingsTests(unittest.TestCase):
             self.home / "Emulation" / "tools" / "launchers" / "retroarch.sh"
         )
         self.emulator.executable.setText(str(launcher_path))
-        self.poll(lambda: self.emulator.core.text() == str(core))
+        self.poll(lambda: self.emulator.core.text() == display_path(core, self.home))
         self.assertFalse(self.emulator.core_choices.isHidden())
         self.assertEqual(self.emulator.core_choices.count(), 2)
         self.assertEqual(self.emulator.core_choices.itemText(1), "Snes9x")
@@ -214,7 +214,7 @@ class EmuDeckSettingsTests(unittest.TestCase):
         ), False)
         dialog = self.open_find(1)
         dialog.use.click()
-        self.poll(lambda: self.emulator.executable.text() == str(launcher_path))
+        self.poll(lambda: self.emulator.executable.text() == display_path(launcher_path, self.home))
         self.poll(lambda: self.window._dispatcher.idle)
         self.assertEqual(self.emulator.core.text(), str(saved_core))
         self.assertTrue(self.emulator.flatpak_info.isHidden())

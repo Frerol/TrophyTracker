@@ -13,10 +13,11 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox, QWidget
 
 from trophytracker.accounts import VAULT_SERVICE
-from trophytracker.domain import Console, EmulatorConfig
+from trophytracker.domain import EmulatorConfig
 from trophytracker.foundation import open_foundation
 from trophytracker.jobs import JobProgress
 from trophytracker.paths import AppPaths
+from trophytracker.sync import SyncSummary
 from trophytracker.ui_shell import (
     Button, FlowLayout, MetricCard, ModeProgress, Page, Services, apply_theme, create_settings,
 )
@@ -92,8 +93,9 @@ class ShellTests(unittest.TestCase):
         self.bob = self.accounts.save("Bob", "fake-bob")
         self.accounts.activate(self.alice.id)
         self.home, self.library, self.lists = TestPage(), TestPage(), TestPage()
-        launch = SimpleNamespace(configurable_consoles=lambda: (Console(3, "SNES"),))
-        sync = SimpleNamespace(profile=lambda ctx: ctx.account_id)
+        launch = SimpleNamespace()
+        sync = SimpleNamespace(profile=lambda ctx: ctx.account_id,
+                               fetch_catalog=lambda ctx, console_ids, if_stale: SyncSummary())
         self.services = Services(self.foundation, None, sync, None, launch, None)
         self.ui_thread = get_ident()
         self.window = self.make_window()
@@ -127,7 +129,7 @@ class ShellTests(unittest.TestCase):
     def settings_ready(self):
         self.window.navigate("settings")
         self.poll(lambda: self.settings.accounts.count() == len(self.accounts.all()))
-        self.poll(lambda: self.settings.emulators.console.count() == 2)
+        self.settings.show_section("Accounts")
         self.poll(lambda: self.window._dispatcher.idle)
 
     def test_settings_describes_backup_and_restore_coverage(self):
@@ -140,9 +142,9 @@ class ShellTests(unittest.TestCase):
         covers = "Covers you chose are not included"
         with patch.object(settings, "_services", SimpleNamespace(transfer=transfer)):
             settings._backup()
-            self.assertIn(covers, settings.account_status.text())
-            self.poll(lambda: str(backup) in settings.account_status.text())
-            self.assertIn(covers, settings.account_status.text())
+            self.assertIn(covers, settings.backup_status.text())
+            self.poll(lambda: str(backup) in settings.backup_status.text())
+            self.assertIn(covers, settings.backup_status.text())
 
         selections = []
         settings.set_restore_handler(selections.append)
@@ -458,44 +460,55 @@ class ShellTests(unittest.TestCase):
         self.poll(lambda: done == [2])
         self.assertTrue(any(event[:2] == ("job", "Sync Everything") for event in self.library.events))
         self.window.navigate("settings")
+        self.settings.show_section("Sync")
         self.settings.sync_button.click()
         self.assertFalse(self.settings.sync_button.isEnabled())
         self.poll(self.settings.sync_button.isEnabled)
         self.assertEqual(self.settings.sync_status.text(), "Profile synchronized.")
 
     def test_emulator_configure_persist_and_remove(self):
-        """GUI-SET-4, GUI-SET-6 and GUI-DLG-2."""
+        """PLAN-SYS-2–4, GUI-SET-4: a routed editor saves and confirms a shared emulator."""
         self.window.configure_emulator(3)
-        emulator = self.settings.emulators
+        systems = self.settings.systems
+        editor = systems._editor
+        emulator = editor.emulator
         self.poll(lambda: emulator.console.currentData() == 3)
-        self.poll(lambda: self.window._dispatcher.idle)
-        emulator.executable.setText("/fake/retroarch")
-        emulator.core.setText("/fake/core.so")
+        executable = self.root / "native"
+        core = self.root / "core.so"
+        emulator.executable.setText(str(self.root / "retroarch"))
+        emulator.core.setText(str(core))
         emulator.arguments.setText("--fullscreen {rom_path}")
         emulator._set_flatpak("org.example.RetroArch", None)
         self.assertIn("automatic installation", emulator.flatpak_info.text())
         with patch("trophytracker.ui_shell.emulator_settings.QFileDialog.getOpenFileName",
-                   return_value=("/fake/native", "")):
+                   return_value=(str(executable), "")):
             emulator._browse_executable()
         self.assertTrue(emulator.flatpak_info.isHidden())
-        emulator.save.click()
-        self.poll(lambda: emulator.configured.count() == 1)
+        editor.save.click()
+        self.poll(lambda: systems._editor is None and systems._rows.count() == 1)
         self.assertEqual(self.foundation.emulators.get(3), EmulatorConfig(
-            3, Path("/fake/native"), "--fullscreen {rom_path}", Path("/fake/core.so")))
-        self.assertEqual(emulator.executable.text(), "")
-        emulator.configured.setCurrentRow(0)
+            3, executable, "--fullscreen {rom_path}", core))
+        self.assertIn("Saved Super Nintendo", systems.status.text())
+        self.poll(lambda: systems._rows.itemAt(0).widget().property("highlighted") is True)
+        card = systems._rows.itemAt(0).widget()
+        more = next(button for button in card.findChildren(Button)
+                    if button.accessibleName().startswith("More actions"))
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel):
+            more.menu().actions()[0].trigger()
+        self.assertIsNotNone(self.foundation.emulators.get(3))
         with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            emulator._remove_selected()
-        self.poll(lambda: emulator.configured.count() == 0)
+            more.menu().actions()[0].trigger()
+        self.poll(lambda: self.foundation.emulators.get(3) is None)
+        self.poll(lambda: "Removed" in systems.status.text())
 
     def test_discovery_accept_waits_for_worker_and_clears_native_core(self):
         """GUI-SET-5, GUI-SET-4 and GUI-DLG-4."""
         self.window.configure_emulator(3)
-        emulator = self.settings.emulators
+        emulator = self.settings.systems._editor.emulator
         self.poll(lambda: emulator.console.currentData() == 3)
         self.poll(lambda: self.window._dispatcher.idle)
         from trophytracker.launch import DiscoveryResult, EmulatorCandidate
-        candidate = EmulatorCandidate("Native emulator", Path("/fake/native"), False)
+        candidate = EmulatorCandidate("Native emulator", self.root / "native", False)
         stopping, finish = Event(), Event()
         self.addCleanup(finish.set)
 
@@ -508,7 +521,7 @@ class ShellTests(unittest.TestCase):
             return DiscoveryResult((candidate,), False)
 
         self.services.launch.discover = discover
-        emulator.core.setText("/fake/core.so")
+        emulator.core.setText(str(self.root / "core.so"))
         emulator._set_flatpak("org.example.Emulator", "user")
         emulator._find()
         dialog = emulator.findChild(DiscoveryDialog)

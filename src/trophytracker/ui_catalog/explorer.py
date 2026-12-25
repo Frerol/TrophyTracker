@@ -17,7 +17,9 @@ from .filters import checklist, median_popup
 from .table import GameTable
 
 _TYPES = (GameType.RETAIL, GameType.HOMEBREW, GameType.HACK, GameType.DEMO, GameType.PROTOTYPE)
-_NAMES = ("Sync Everything", "Sync Median Times", "Sync ROM Hashes")
+_NAMES = ("Sync Profile, Systems and Events", "Sync Median Times", "Sync ROM Hashes")
+_ALL_CONSOLES = "Fetch All Console Lists"
+_SELECTED_CONSOLES = "Fetch Selected Console Lists"
 _AREAS = frozenset({"catalog", "lists", "progress", "roms", "artwork"})
 
 
@@ -27,6 +29,8 @@ class SearchResult:
     total: int
     consoles: tuple[Console, ...]
     lists: tuple[GameList, ...]
+    coverage: frozenset[int]
+    registry: tuple[int, ...]
 
 
 class Explorer(Page):
@@ -50,7 +54,9 @@ class Explorer(Page):
         self._list_ids: tuple[int, ...] = ()
         self._minutes: int | None = None
         self._loaded = False
-        self._owned: JobHandle[SyncSummary] | None = None
+        self._owned: JobHandle[SyncSummary | tuple[int, ...]] | None = None
+        self._registry: tuple[int, ...] = ()
+        self._missing_lists: tuple[int, ...] = ()
         self._visible = False
         self._highest = 0
 
@@ -94,6 +100,10 @@ class Explorer(Page):
         for button, action in zip(self._sync_buttons, (self._combined, self._medians, self._hashes)):
             button.clicked.connect(action)
             sync_layout.addWidget(button)
+        self._all_consoles = Button(_ALL_CONSOLES, compact=True)
+        self._all_consoles.setToolTip("One Web API request per console. An uncached console registry needs one lookup first.")
+        self._all_consoles.clicked.connect(self._fetch_all)
+        sync_layout.addWidget(self._all_consoles)
         self.progress = QProgressBar()
         self.progress.setFixedWidth(280)
         self.progress.setAccessibleName("Catalog synchronization progress")
@@ -111,9 +121,14 @@ class Explorer(Page):
         layout.addWidget(self.status)
 
         self.count = label("0 of 0 games")
+        self.count.setWordWrap(True)
         results = QWidget()
         result_layout = FlowLayout(results)
         result_layout.addWidget(self.count)
+        self._fetch_missing = Button("Fetch Game Lists", compact=True)
+        self._fetch_missing.clicked.connect(self._fetch_selected)
+        self._fetch_missing.hide()
+        result_layout.addWidget(self._fetch_missing)
         details = Button("View achievements", compact=True)
         details.setEnabled(False)
         result_layout.addWidget(details)
@@ -179,6 +194,8 @@ class Explorer(Page):
 
     def _invalidate_query(self) -> None:
         self._revision += 1
+        self._missing_lists = ()
+        self._fetch_missing.hide()
         self._debounce.stop()
         if self._read is not None:
             self._read.cancel()
@@ -217,14 +234,17 @@ class Explorer(Page):
             with foundation.database.transaction():
                 rows = foundation.catalog.search(account_id, filters)
                 total = foundation.catalog.total()
-                consoles = foundation.catalog.consoles()
-            return SearchResult(rows, total, consoles, definitions)
+                consoles = foundation.catalog.configurable_consoles()
+                coverage = foundation.catalog.list_coverage()
+                registry = foundation.catalog.registry_ids()
+            return SearchResult(rows, total, consoles, definitions, coverage, registry)
 
         def success(result: SearchResult) -> None:
             if revision != self._revision:
                 return
             self._loaded = True
             self._consoles, self._lists = result.consoles, result.lists
+            self._registry = result.registry
             console_names = {item.id: item.name for item in result.consoles}
             self._list_ids = tuple(item.id for item in result.lists if item.id in self._list_ids)
             console_ids = tuple(key for key in self._console_ids if key in console_names)
@@ -234,7 +254,18 @@ class Explorer(Page):
                 return
             self._update_labels()
             self.table.replace(result.rows, console_names)
-            self.count.setText(f"{len(result.rows):,} of {result.total:,} games")
+            self._missing_lists = tuple(key for key in self._console_ids if key not in result.coverage)
+            counts = f"{len(result.rows):,} of {result.total:,} games"
+            if not result.registry:
+                counts += " in local catalog · Coverage unknown"
+            elif not set(result.registry).difference({101, 102}) <= result.coverage:
+                counts += " in local catalog · Partial catalog"
+            if self._missing_lists:
+                missing = ", ".join(console_names[key] for key in self._missing_lists)
+                counts += f" · Game lists not fetched for {missing}"
+            self.count.setText(counts)
+            self._fetch_missing.setVisible(bool(self._missing_lists))
+            self._enable_sync()
 
         def failure(error: TrackerError) -> None:
             if revision == self._revision:
@@ -397,13 +428,41 @@ class Explorer(Page):
         self.status.setVisible(bool(text))
 
     def _enable_sync(self) -> None:
-        for button in self._sync_buttons:
+        for button in (*self._sync_buttons, self._all_consoles, self._fetch_missing):
             button.setEnabled(self._display.account is not None and self._owned is None)
         if self._display.account is None and self._owned is None:
             self._set_status("Choose an account to browse and synchronize the catalog.")
 
     def _combined(self) -> None:
         self._start(_NAMES[0], self._sync.combined)
+
+    def _fetch_selected(self) -> None:
+        if self._missing_lists:
+            self._start(_SELECTED_CONSOLES, partial(self._sync.fetch_catalog, console_ids=self._missing_lists))
+
+    def _fetch_all(self) -> None:
+        if self._display.account is None or self._owned is not None or self._warn_busy():
+            return
+        if self._registry:
+            self._confirm_full_catalog(self._registry)
+        else:
+            self._start("Fetch Console Registry", self._sync.refresh_registry)
+
+    def _confirm_full_catalog(self, consoles: tuple[int, ...]) -> None:
+        self._registry = consoles
+        if not consoles:
+            self._set_status("RetroAchievements did not return any consoles.")
+            return
+        display = self._display
+        answer = QMessageBox.question(
+            self, _ALL_CONSOLES,
+            f"Fetch lists and ROM hashes for all {len(consoles):,} consoles? "
+            f"This makes {len(consoles):,} Web API requests before any retries.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes and display == self._display:
+            self._start(_ALL_CONSOLES, partial(self._sync.fetch_catalog, console_ids=consoles))
 
     def _medians(self) -> None:
         self._start(_NAMES[1], self._sync.medians)
@@ -432,14 +491,20 @@ class Explorer(Page):
         QMessageBox.warning(self, "Synchronization busy", f"{active.name} is already running.")
         return True
 
-    def _start(self, name: str, work: Callable[[JobContext], SyncSummary]) -> None:
+    def _start(self, name: str, work: Callable[[JobContext], SyncSummary | tuple[int, ...]]) -> None:
         display = self._display
         if self._owned is not None or display.account is None:
             return
 
-        def success(result: SyncSummary) -> None:
+        def success(result: SyncSummary | tuple[int, ...]) -> None:
+            if isinstance(result, tuple):
+                if self._visible:
+                    self._confirm_full_catalog(result)
+                return
             if name == _NAMES[0]:
-                message = "Catalog and profile synchronization finished."
+                message = "Profile, systems and events synchronized."
+            elif name in (_ALL_CONSOLES, _SELECTED_CONSOLES):
+                message = f"Fetched game lists and hashes for {result.consoles:,} consoles."
             elif name == _NAMES[1]:
                 if result.values:
                     message = f"{result.values:,} games received median times."
@@ -449,15 +514,17 @@ class Explorer(Page):
                     message = "All available median times are already up to date."
             else:
                 message = f"{result.values:,} games received hashes. Previously unmatched ROMs were rechecked."
-            if result.failures:
+            if result.notice:
+                message += f" {result.notice}"
+            elif result.failures:
                 message += f" {result.failures:,} requests failed. Run again to retry."
             self._set_status(message)
-            if name != _NAMES[0] and self.isVisible():
+            if name in _NAMES[1:] and self.isVisible():
                 QMessageBox.information(self, name, message)
 
         def failure(error: TrackerError) -> None:
             if not isinstance(error, Cancelled):
-                self._set_status(f"{redactor.redact(str(error))} Run the synchronization again to retry.")
+                self._set_status(redactor.redact(str(error)))
                 if self.isVisible():
                     self._warn(name, error)
 
@@ -502,6 +569,7 @@ class Explorer(Page):
             self.progress.setValue(self._highest)
             self.progress.setFormat(f"{text} · %p%")
             self.progress.setAccessibleDescription(text)
+            self._set_status(progress.detail or f"{snapshot.name} is running.")
             return
         self._owned = None
         self.cancel.hide()

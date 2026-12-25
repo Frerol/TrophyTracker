@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QListWidget, QL
 from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation
 from .components import Button, label
+from .path_text import display_path
 from .ports import ShellPort
 
 if TYPE_CHECKING:
@@ -26,11 +27,13 @@ _EMUDECK_EXPLANATION = (
 
 class DiscoveryDialog(QDialog):
     def __init__(self, parent: QWidget, shell: ShellPort, launch: Launch,
-                 console_id: int, console_name: str) -> None:
+                 console_id: int, console_name: str, *, home: Path | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Find Emulator — {console_name}")
         self.resize(760, 420)
         self._shell = shell
+        self._home = home
+        self._abandoned = False
         self._launch = launch
         self._console = console_id
         self._token: Cancellation | None = None
@@ -79,13 +82,20 @@ class DiscoveryDialog(QDialog):
         self._timer.start()
         QTimer.singleShot(0, self, lambda: self.search(None))
 
+    def abandon(self) -> None:
+        self._abandoned = True
+        if self._token is not None:
+            self._token.cancel()
+        self._timer.stop()
+        self.done(QDialog.DialogCode.Rejected)
+
     def _search_folder(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Search emulator folder")
         if path:
             self.search(Path(path))
 
     def search(self, root: Path | None) -> None:
-        if self._token is not None or self._closing is not None:
+        if self._abandoned or self._token is not None or self._closing is not None:
             return
         self.results.clear()
         self._seen.clear()
@@ -103,7 +113,7 @@ class DiscoveryDialog(QDialog):
             return
         self._seen.add(candidate)
         location = (f"{candidate.flatpak_id} ({candidate.installation or 'automatic'})"
-                    if candidate.flatpak_id else str(candidate.executable))
+                    if candidate.flatpak_id else display_path(candidate.executable, self._home))
         suffix = " · libretro core required" if candidate.needs_core else ""
         title = candidate.name
         if candidate.emudeck_launcher:
@@ -113,8 +123,9 @@ class DiscoveryDialog(QDialog):
             self.launcher_note.show()
         item = QListWidgetItem(f"{title}{suffix}\n{location}")
         item.setData(Qt.ItemDataRole.UserRole, candidate)
-        if candidate.emudeck_launcher:
-            item.setToolTip(_EMUDECK_EXPLANATION)
+        path = str(candidate.executable)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{title}{suffix} · {location} · {path}")
+        item.setToolTip(f"{path}\n{_EMUDECK_EXPLANATION}" if candidate.emudeck_launcher else path)
         self.results.addItem(item)
         if self.results.count() == 1:
             self.results.setCurrentItem(item)
@@ -129,6 +140,8 @@ class DiscoveryDialog(QDialog):
                 self._add(candidate)
 
     def _complete(self, result: DiscoveryResult) -> None:
+        if self._abandoned:
+            return
         self._publish()
         if self._closing is None:
             for candidate in result.candidates:
@@ -142,6 +155,8 @@ class DiscoveryDialog(QDialog):
         self._settle(" ".join((*details, *result.warnings)))
 
     def _failed(self, error: TrackerError) -> None:
+        if self._abandoned:
+            return
         self._settle("Search cancelled." if isinstance(error, Cancelled) else str(error))
 
     def _settle(self, message: str) -> None:

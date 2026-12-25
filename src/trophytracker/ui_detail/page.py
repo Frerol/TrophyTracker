@@ -150,10 +150,11 @@ class DetailPage(Page):
         def done(local: LocalDetail) -> None:
             if self._read is not request:
                 return
+            first_open = self.local is None
             self._read = None
             self.local = local
             self._render()
-            self._refresh_progress(force=False)
+            self._refresh_progress(force=first_open and self.achievement_id is None and local.game.console_id == 101)
 
         def failed(error: TrackerError) -> None:
             if self._read is request:
@@ -190,6 +191,8 @@ class DetailPage(Page):
             self.local = replace(self.local, progress=progress)
             self.status.clear()
             self._render()
+            if self.local.game.console_id == 101:
+                self.shell.notify_changes(frozenset({"events", "progress"}))
 
         def failed(error: TrackerError) -> None:
             if self._fetch is not request:

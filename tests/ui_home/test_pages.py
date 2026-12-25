@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel
 from tests.support import FoundationTest, NOW
 from trophytracker.artwork import ArtRequest, ArtworkImage
 from trophytracker.domain import (
-    Achievement, Award, Completion, Console, EmulatorConfig, Fingerprint, Game, Notification, ProfileStats,
+    Achievement, AchievementOfTheWeek, Award, Completion, Console, EmulatorConfig, Fingerprint, Game, Notification, ProfileStats,
 )
 from trophytracker.errors import RequestError, TrackerError, ValidationError
 from trophytracker.jobs import Cancellation, JobContext, JobSnapshot, JobState
@@ -18,7 +18,7 @@ from trophytracker.library import Library
 from trophytracker.sync import ActivityCard, ActivityResult, LiveAchievement, NowPlayingResult
 from trophytracker.ui_home import create_awards, create_home
 from trophytracker.ui_home.home import _freshness
-from trophytracker.ui_shell.ports import Display, Page, Services
+from trophytracker.ui_shell.ports import Display, GameRoute, Page, Services
 
 
 class Explorer(Page):
@@ -321,13 +321,15 @@ class PagesTest(FoundationTest):
         self.assertTrue(panel._tabs.isHidden())
 
     def test_awards_counts_new_progress_and_mark_read(self):
-        """GUI-HOME-17, GUI-AWD-1/2/3/4/5 and GUI-SHELL-7, Awards acceptance."""
+        """PLAN-NET-4, GUI-HOME-17, GUI-AWD-1/2/3/4/5 and GUI-SHELL-7."""
         self.app.catalog.save_consoles((Console(101, "Events"),))
         self.app.catalog.save_games(tuple(Game(i, 101, f"Event {i}") for i in range(20, 24)))
         self.app.progress.save_profile(
-            self.account_id, ProfileStats(synced_at=NOW), (Completion.from_counts(20, 0, 12),),
+            self.account_id, ProfileStats(synced_at=NOW),
+            (Completion.from_counts(20, 4, 12), Completion.from_counts(21, 0, 12)),
             tuple(Award(f"Badge {i}", f"/Badge/{i}.png") for i in range(6))
             + (Award("Award A", event=True), Award("Award B", event=True)))
+        self.app.progress.save_achievement_of_the_week(AchievementOfTheWeek("Weekly", "Weekly game", None, NOW))
         for i in (20, 21):
             self.app.progress.save_notice(self.account_id, Notification("event", i, f"Event {i}", NOW))
         self.display(self.account_id)
@@ -344,17 +346,20 @@ class PagesTest(FoundationTest):
         self.assertIn("Event 21", page._notice.text())
         view = page._views[2]
         self.assertTrue(view.item(0).text().startswith("NEW"))
-        self.assertIn("0/12 achievements", view.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
-        self.assertIn("Progress not synced yet", view.item(2).data(Qt.ItemDataRole.AccessibleTextRole))
-        with patch("trophytracker.ui_home.awards.QDesktopServices.openUrl") as open_url:
-            view.itemClicked.emit(view.item(0))
-        self.assertEqual(open_url.call_args.args[0].toString(), "https://retroachievements.org/game/20")
-        self.shell.open_game.assert_not_called()
+        self.assertIn("4/12 achievements", view.item(0).data(Qt.ItemDataRole.AccessibleTextRole))
+        self.assertEqual(view.count(), 1)
+        self.assertIn("Weekly game", page._weekly.text())
+        self.assertIn("2026-12-23", page._weekly.text())
+        self.assertEqual([page._all_events.item(i).text() for i in range(4)], [f"Event {i}" for i in range(20, 24)])
+        self.assertTrue(page._all_events.item(1).font().bold())
+        page._all_events.itemClicked.emit(page._all_events.item(1))
+        self.shell.open_game.assert_called_once_with(GameRoute(21))
         page._mark.click()
         self.shell.drain()
         self.assertTrue(page._notice.isHidden())
         self.assertTrue(self.home._unread.isHidden())
         self.assertFalse(view.item(0).text().startswith("NEW"))
+        self.assertFalse(page._all_events.item(1).font().bold())
         self.assertEqual(self.app.progress.notices(self.account_id, unread_only=True), ())
         self.assertIn("Alt+Left", page.findChildren(type(self.home._sync_button))[0].toolTip())
 
@@ -383,7 +388,7 @@ class PagesTest(FoundationTest):
         self.assertEqual(self.art.load.call_count, count)
         page._tabs.setCurrentIndex(2)
         self.qt.processEvents()
-        self.assertIn("Sync Everything", page._empty[2].text())
+        self.assertIn("Sync Profile, Systems and Events", page._empty[2].text())
 
     def test_activity_omits_unavailable_counts_but_shows_known_zero(self):
         """GUI-HOME-12 and SYNC-44: only available count pairs are displayed."""

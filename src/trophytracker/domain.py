@@ -1,4 +1,6 @@
 """Immutable records exchanged across application boundaries."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -127,6 +129,7 @@ class GameDetail:
     checked_at: datetime | None = None
     cover: str | None = None
     forum_topic: int | None = None
+    completion: Completion | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +188,14 @@ class Award:
     event: bool = False
     owned: bool = True
     progress: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AchievementOfTheWeek:
+    achievement: str | None = None
+    game: str | None = None
+    console: str | None = None
+    starts_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -184,6 +184,37 @@ def _emudeck_launchers_folder(
     return base / "tools" / "launchers"
 
 
+# EmuDeck uses short folder names independent of the display name or locale.
+_EMUDECK_ROM_DIRECTORIES = {
+    1: "genesis", 2: "n64", 3: "snes", 4: "gb", 5: "gba", 6: "gbc",
+    7: "nes", 8: "pcengine", 9: "segacd", 10: "sega32x", 11: "mastersystem",
+    12: "psx", 13: "atarilynx", 14: "ngp", 15: "gamegear", 16: "gc",
+    17: "atarijaguar", 18: "nds", 19: "wii", 20: "wiiu", 21: "ps2",
+    25: "atari2600", 27: "arcade", 28: "virtualboy", 29: "msx", 30: "c64",
+    35: "amiga", 39: "saturn", 40: "dreamcast", 41: "psp", 43: "3do",
+    44: "colecovision", 46: "vectrex", 50: "atari5200", 51: "atari7800",
+    53: "wonderswan", 56: "neogeocd", 59: "zxspectrum", 62: "n3ds",
+    76: "pcenginecd", 81: "fds", 82: "ps3",
+}
+
+
+def emudeck_rom_folder(console_id: int, executable: Path, *, home: Path,
+                       platform: str) -> Path | None:
+    directory = _EMUDECK_ROM_DIRECTORIES.get(console_id)
+    if (directory is None or not platform.startswith("linux")
+            or executable.suffix.casefold() != ".sh"
+            or emulator_for_alias(executable.stem.casefold()) is None):
+        return None
+    launchers = _emudeck_launchers_folder(home)
+    if _path_key(executable.parent) != _path_key(launchers):
+        return None
+    folder = launchers.parent.parent / "roms" / directory
+    try:
+        return folder if executable.is_file() and folder.is_dir() else None
+    except OSError:
+        return None
+
+
 def _path_key(path: Path) -> str:
     try:
         return os.path.normcase(os.path.realpath(os.fspath(path)))
@@ -324,6 +355,16 @@ def _match_executable(name: str, *, linux: bool) -> KnownEmulator | None:
             if tokens and all(_suffix_token(token) for token in tokens):
                 return emulator
     return None
+
+
+def emulator_display_name(executable: Path, flatpak_id: str | None = None) -> str:
+    if flatpak_id:
+        key = FLATPAK_IDS.get(flatpak_id)
+        return EMULATORS_BY_KEY[key].name if key else executable.name
+    filename = executable.name
+    name = executable.stem if executable.suffix.casefold() == ".sh" else filename
+    emulator = _match_executable(name, linux=False)
+    return emulator.name if emulator else filename
 
 
 def _acceptable_file(path: Path, name: str, platform: str) -> bool:

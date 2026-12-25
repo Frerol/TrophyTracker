@@ -23,6 +23,8 @@ class LibraryTests(FoundationTest):
         self.token = Cancellation()
         self.progress = []
         self.ctx = JobContext(self.account, self.token, self.progress.append)
+        self.enterContext(patch("trophytracker.paths.checkout_root",
+                                return_value=self.paths.root / "checkout"))
         self.app.catalog.save_consoles([Console(4, "Game Boy"), Console(5, "Game Boy Advance")])
         self.hasher = RomHasher(self.paths, lambda: {"PATH": ""})
         self.library = Library(self.app, self.hasher)
@@ -83,6 +85,24 @@ class LibraryTests(FoundationTest):
         self.assertEqual(self.library.purge_stale(self.account, self.token), 1)
         self.app.roms.remove_folder(self.account, folder.id)
         self.assertTrue(second.exists())
+
+    def test_scan_selected_new_folders_skips_unselected_roots(self):
+        """PLAN-SYS-4: an accepted offer scans exactly the newly configured roots."""
+        first = self.file("first/First.gba")
+        second = self.file("second/Second.gba")
+        older = self.file("older/Older.gba")
+        first_root = self.app.roms.save_folder(self.account, first.parent, 5)
+        second_root = self.app.roms.save_folder(self.account, second.parent, 5)
+        self.app.roms.save_folder(self.account, older.parent, 5)
+        other = self.add_account("Bob")
+        other_root = self.app.roms.save_folder(other, older.parent, 5)
+
+        with self.assertRaises(NotFoundError):
+            self.library.scan(self.ctx, folder_ids=(first_root.id, other_root.id))
+        self.assertEqual(self.app.roms.copies(self.account), ())
+        result = self.library.scan(self.ctx, folder_ids=(first_root.id, second_root.id))
+        self.assertEqual(result.added, 2)
+        self.assertEqual({copy.path for copy in self.app.roms.copies(self.account)}, {first, second})
 
     def test_failed_root_does_not_stop_scan_and_progress_can_cancel(self):
         """LIB-06 keeps a committed copy when cancellation stops the next unit."""
@@ -150,6 +170,37 @@ class LibraryTests(FoundationTest):
         self.assertEqual((copy.console_id, copy.digest), (19, None))
         self.app.catalog.save_games([Game(1, 19, "Wii Game")])
         self.assertTrue(self.app.roms.set_match(self.account, copy.id, 1, manual=True).manual)
+
+    def test_unchanged_missing_digest_is_retried_by_verify_when_helper_appears(self):
+        """LIB-13 LIB-18 LIB-19 LIB-21 LIB-22: Verify hashes retries an unchanged disc."""
+        header = bytearray(0x4c)
+        header[:4] = b"RVZ\x01"
+        struct.pack_into(">I", header, 0x48, 2)
+        path = self.file("Wii/Retry.rvz", header)
+        self.app.roms.save_folder(self.account, path.parent, 16)
+        self.library.scan(self.ctx)
+        saved = self.app.roms.by_path(self.account, path)
+        self.assertEqual((saved.console_id, saved.digest), (19, None))
+        digest = md5(b"converted")
+
+        def run(command, env, token, timeout, **kwargs):
+            if "convert" in command:
+                output = Path(command[command.index("-o") + 1])
+                output.write_bytes(b"converted")
+                return b""
+            if command[-1].endswith(".iso"):
+                return digest.encode()
+            return None
+
+        with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+              patch("trophytracker.library.hashing._which",
+                    side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+              patch("trophytracker.library.hashing._run", side_effect=run)):
+            result = self.library.verify(self.ctx)
+        self.assertEqual(result.changed, 1)
+        updated = self.app.roms.copy(self.account, saved.id)
+        self.assertEqual(updated.digest, digest)
+        self.assertEqual(updated.fingerprint, saved.fingerprint)
 
     def test_same_fingerprint_requires_verify_and_manual_match_survives(self):
         """LIB-21 LIB-22 LIB-27 and DATA-7 / DATA-9 errata."""

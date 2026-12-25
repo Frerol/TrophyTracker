@@ -11,6 +11,7 @@ from threading import Lock
 from typing import Protocol
 
 from .. import child_process
+from ..console_names import console_name
 from ..domain import Console, EmulatorConfig, RomCopy
 from ..errors import LaunchError, NotFoundError, TrackerError
 from ..foundation import Foundation
@@ -18,8 +19,7 @@ from ..jobs import Cancellation
 from ..roms import rom_title
 from .arguments import launch_arguments
 from .cores import CoreDiscoveryResult, discover_cores as discover_installed_cores
-from .discovery import discover as discover_emulators
-from .known import OFFLINE_CONSOLE_NAMES, offline_console_name
+from .discovery import discover as discover_emulators, emudeck_rom_folder
 from .models import (
     DiscoveryResult,
     EmulatorCandidate,
@@ -111,10 +111,15 @@ class Launch:
             home=Path.home(), platform=sys.platform, environment=os.environ,
         )
 
+    def home_directory(self) -> Path:
+        return Path.home()
+
+    def suggested_rom_folder(self, console_id: int, executable: Path) -> Path | None:
+        return emudeck_rom_folder(console_id, executable, home=self.home_directory(),
+                                  platform=sys.platform)
+
     def configurable_consoles(self) -> tuple[Console, ...]:
-        consoles = (Console(console_id, name)
-                    for console_id, name in OFFLINE_CONSOLE_NAMES.items())
-        return tuple(sorted(consoles, key=lambda item: (item.name.casefold(), item.id)))
+        return self._foundation.catalog.configurable_consoles()
 
     def play_copy(self, account_id: int, rom_id: int) -> LaunchResult:
         try:
@@ -149,14 +154,11 @@ class Launch:
             del self._sessions[account_id]
             return None
 
-    def _console_name(self, console_id: int) -> str | None:
+    def _console_name(self, console_id: int) -> str:
         try:
-            for console in self._foundation.catalog.consoles():
-                if console.id == console_id:
-                    return console.name
+            return self._foundation.catalog.console_name(console_id)
         except TrackerError:
-            pass
-        return offline_console_name(console_id)
+            return console_name(console_id)
 
     def _title(self, copy: RomCopy) -> str:
         if copy.game_id is not None:

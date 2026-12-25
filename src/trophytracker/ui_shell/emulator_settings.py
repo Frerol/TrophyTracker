@@ -1,46 +1,51 @@
-"""Shared emulator configuration editor embedded in Settings."""
+"""Emulator fields shared by Add system and Edit."""
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
+    QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QVBoxLayout,
 )
 
-from ..domain import Console, EmulatorConfig
+from ..domain import EmulatorConfig
 from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation
 from ..launch import CoreDiscoveryResult
 from .components import Button, Panel, label
 from .discovery import DiscoveryDialog
-from .ports import Services, ShellPort
+from .path_text import display_path, entered_path
+from .ports import Display, Services, ShellPort
 
 
-class EmulatorSettings(Panel):
-    def __init__(self, services: Services, shell: ShellPort) -> None:
+class EmulatorFields(Panel):
+    source_changed = Signal()
+
+    def __init__(self, services: Services, shell: ShellPort,
+                 display: Display, console: QComboBox) -> None:
         super().__init__()
         self._services = services
         self._shell = shell
+        self._display = display
+        self.console = console
+        self.home: Path | None = None
         self._flatpak: tuple[str, str | None] | None = None
-        self._requested: int | None = None
-        self._generation = 0
         self._cores_generation = 0
         self._cores_token: Cancellation | None = None
         self._cores_directory: Path | None = None
+        self._discovery: DiscoveryDialog | None = None
+        self._closed = False
         self._updating = False
         layout = QVBoxLayout(self)
-        layout.addWidget(label("Emulators", "heading"))
+        layout.addWidget(label("Emulator", "heading"))
+        layout.addWidget(label("Shared by all accounts."))
         form = QFormLayout()
-        self.console = QComboBox()
-        self.console.setAccessibleName("Console")
-        self.console.addItem("Select a console", None)
-        self.console.currentIndexChanged.connect(self._load)
-        form.addRow("&Console", self.console)
         self.executable = self._field("Path to the emulator executable", "Executable")
         self.executable.textChanged.connect(self._executable_changed)
         browse = Button("Browse", compact=True)
+        browse.setAccessibleName("Browse for an emulator executable")
         browse.clicked.connect(self._browse_executable)
         find = Button("Find", compact=True)
+        find.setAccessibleName("Find an emulator")
         find.clicked.connect(self._find)
         executable_label = QLabel("&Executable")
         executable_label.setBuddy(self.executable)
@@ -50,6 +55,7 @@ class EmulatorSettings(Panel):
         self.flatpak_info.hide()
         form.addRow(self.flatpak_info)
         self.core = self._field("Optional libretro core (DLL on Windows, SO on Linux)", "Core")
+        self.core.textChanged.connect(lambda: self._describe_path(self.core))
         core_browse = Button("Browse", compact=True)
         core_browse.setAccessibleName("Browse for a libretro core")
         core_browse.clicked.connect(self._browse_core)
@@ -58,6 +64,9 @@ class EmulatorSettings(Panel):
         form.addRow(core_label, self._row(self.core, core_browse))
         self.core_choices = QComboBox()
         self.core_choices.setAccessibleName("Installed cores")
+        self.core_choices.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.core_choices.setMinimumContentsLength(16)
         self.core_choices.setToolTip("Installed RetroArch cores for this console")
         self.core_choices.addItem("Choose a core…", None)
         self.core_choices.activated.connect(self._choose_core)
@@ -68,21 +77,8 @@ class EmulatorSettings(Panel):
         self.core_status.hide()
         form.addRow(self.core_status)
         self.arguments = self._field("Optional, e.g. --fullscreen {rom_path}", "Arguments")
-        for field in (self.core, self.arguments):
-            field.textEdited.connect(self._edit_started)
         form.addRow("Ar&guments", self.arguments)
         layout.addLayout(form)
-        self.save = Button("Save Emulator", variant="primary")
-        self.save.clicked.connect(self._save)
-        layout.addWidget(self.save)
-        self.configured = QListWidget()
-        self.configured.setAccessibleName("Configured emulators")
-        self.configured.setMinimumHeight(110)
-        self.configured.setMaximumHeight(180)
-        layout.addWidget(self.configured)
-        remove = Button("Remove Selected", variant="danger")
-        remove.clicked.connect(self._remove_selected)
-        layout.addWidget(remove)
 
     @staticmethod
     def _field(placeholder: str, name: str) -> QLineEdit:
@@ -100,89 +96,28 @@ class EmulatorSettings(Panel):
             row.addWidget(button)
         return row
 
-    def _warning(self, error: Exception) -> None:
-        QMessageBox.warning(self, "Emulators", str(error))
+    def close_requests(self) -> None:
+        self._closed = True
+        if self._cores_token is not None:
+            self._cores_token.cancel()
+        if self._discovery is not None:
+            self._discovery.abandon()
 
-    def refresh(self) -> None:
-        launch = self._services.launch
-        emulators = self._services.foundation.emulators
+    def config(self) -> EmulatorConfig | None:
+        executable = self.executable.text().strip()
+        if not executable:
+            return None
+        core = self.core.text().strip()
+        app_id, installation = self._flatpak or (None, None)
+        return EmulatorConfig(self.console.currentData(), entered_path(executable, self.home),
+                              self.arguments.text().strip() or None,
+                              entered_path(core, self.home) if core else None, app_id, installation)
 
-        def read(token: Cancellation) -> tuple[tuple[Console, ...], tuple[EmulatorConfig, ...]]:
-            token.check()
-            return launch.configurable_consoles(), emulators.all()
-
-        self._shell.submit(read, lambda data: self._show_configurations(*data), self._warning)
-
-    def focus_console(self, console_id: int) -> None:
-        self._requested = console_id
-        self._apply_requested()
-
-    def _apply_requested(self) -> None:
-        index = self.console.findData(self._requested)
-        if self._requested is not None and index >= 0:
-            self._requested = None
-            self.console.setCurrentIndex(index)
-            self.console.setFocus()
-
-    def _show_configurations(self, consoles: tuple[Console, ...],
-                             configs: tuple[EmulatorConfig, ...]) -> None:
-        selected = self.console.currentData()
-        names = {console.id: console.name for console in consoles}
-        with QSignalBlocker(self.console):
-            self.console.clear()
-            self.console.addItem("Select a console", None)
-            for console in consoles:
-                self.console.addItem(console.name, console.id)
-            self.console.setCurrentIndex(max(0, self.console.findData(selected)))
-        current = self.configured.currentItem()
-        previous = current.data(Qt.ItemDataRole.UserRole) if current else None
-        self.configured.clear()
-        for config in configs:
-            name = names.get(config.console_id, f"Console {config.console_id}")
-            location = (f"{config.flatpak_id} ({config.installation or 'automatic'})"
-                        if config.flatpak_id else str(config.executable))
-            core = f" · Core {config.core}" if config.core else ""
-            summary = f"{name} · {location}{core}"
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, config.console_id)
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, summary)
-            row = Panel()
-            row_layout = QHBoxLayout(row)
-            title = label(summary)
-            title.setWordWrap(True)
-            title.setToolTip(summary)
-            button = Button("−", compact=True, variant="danger")
-            button.setAccessibleName(f"Remove emulator for {name}")
-            button.clicked.connect(lambda checked=False, cid=config.console_id: self._remove(cid))
-            row_layout.addWidget(title, 1)
-            row_layout.addWidget(button)
-            item.setSizeHint(row.sizeHint())
-            self.configured.addItem(item)
-            self.configured.setItemWidget(item, row)
-            if config.console_id == previous:
-                self.configured.setCurrentItem(item)
-        self._apply_requested()
-
-    def _load(self) -> None:
-        self._generation += 1
-        generation = self._generation
-        console_id = self.console.currentData()
-        self._show_config(None)
-        if console_id is None:
-            return
-        get = self._services.foundation.emulators.get
-
-        def complete(config: EmulatorConfig | None) -> None:
-            if generation == self._generation:
-                self._show_config(config)
-
-        self._shell.submit(lambda token: get(console_id), complete, self._warning)
-
-    def _show_config(self, config: EmulatorConfig | None) -> None:
+    def show_config(self, config: EmulatorConfig | None) -> None:
         self._updating = True
         try:
-            self.executable.setText(str(config.executable) if config else "")
-            self.core.setText(str(config.core) if config and config.core else "")
+            self.executable.setText(display_path(config.executable, self.home) if config else "")
+            self.core.setText(display_path(config.core, self.home) if config and config.core else "")
             self.arguments.setText(config.arguments or "" if config else "")
         finally:
             self._updating = False
@@ -204,19 +139,24 @@ class EmulatorSettings(Panel):
             "for this Flatpak version." if app_id else "")
         if refresh_cores and self._flatpak != previous:
             self._refresh_cores()
-
-    def _edit_started(self) -> None:
-        self._generation += 1
+            self.source_changed.emit()
 
     def _clear_flatpak(self) -> None:
         self._set_flatpak(None, None, refresh_cores=False)
 
+    def _describe_path(self, field: QLineEdit) -> None:
+        value = field.text().strip()
+        path = str(entered_path(value, self.home)) if value else ""
+        field.setToolTip(path)
+        field.setAccessibleDescription(path)
+
     def _executable_changed(self, _text: str) -> None:
+        self._describe_path(self.executable)
         if self._updating:
             return
-        self._edit_started()
         self._clear_flatpak()
         self._refresh_cores()
+        self.source_changed.emit()
 
     def _clear_core_suggestions(self) -> None:
         self._cores_directory = None
@@ -238,28 +178,33 @@ class EmulatorSettings(Panel):
         if console_id is None or not executable_text or discover is None:
             self._clear_core_suggestions()
             return
-        executable = Path(executable_text)
+        self._clear_core_suggestions()
+        executable = entered_path(executable_text, self.home)
         flatpak_id = self._flatpak[0] if self._flatpak else None
 
         def read(token: Cancellation) -> CoreDiscoveryResult:
             token.check()
             return discover(console_id, executable, token, flatpak_id=flatpak_id)
 
+        def current() -> bool:
+            return (not self._closed and generation == self._cores_generation
+                    and self._display.matches(self._shell.display()))
+
         def complete(result: CoreDiscoveryResult) -> None:
-            if generation != self._cores_generation:
+            if not current():
                 return
             self._cores_token = None
             self._apply_core_result(result)
 
         def failed(error: Exception) -> None:
-            if generation != self._cores_generation:
+            if not current():
                 return
             self._cores_token = None
             if not isinstance(error, Cancelled):
                 self._clear_core_suggestions()
 
         try:
-            token = self._shell.submit(read, complete, failed)
+            token = self._shell.submit(read, complete, failed, display=self._display)
         except TrackerError:
             return
         if generation == self._cores_generation and token is not None:
@@ -287,8 +232,10 @@ class EmulatorSettings(Panel):
         if default is None and len(cores) == 1:
             default = cores[0].path
         current_core = self.core.text().strip()
+        if current_core:
+            current_core = str(entered_path(current_core, self.home))
         if not current_core and default is not None:
-            self.core.setText(str(default))
+            self.core.setText(display_path(default, self.home))
             current_core = str(default)
         selected = 0
         if current_core:
@@ -321,29 +268,27 @@ class EmulatorSettings(Panel):
         value = self.core_choices.itemData(index)
         if not value:
             return
-        self._edit_started()
-        self.core.setText(str(value))
+        self.core.setText(display_path(Path(value), self.home))
         self.core.setFocus()
 
     def _browse_executable(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Choose emulator executable")
         if path:
-            self._edit_started()
             self._updating = True
             try:
-                self.executable.setText(path)
+                self.executable.setText(display_path(Path(path), self.home))
             finally:
                 self._updating = False
             self._clear_flatpak()
             self._refresh_cores()
+            self.source_changed.emit()
 
     def _browse_core(self) -> None:
         directory = str(self._cores_directory) if self._cores_directory is not None else ""
         path, _ = QFileDialog.getOpenFileName(self, "Choose libretro core", directory,
                                              "Libretro cores (*.dll *.so *.dylib)")
         if path:
-            self._edit_started()
-            self.core.setText(path)
+            self.core.setText(display_path(Path(path), self.home))
 
     @staticmethod
     def _looks_like_retroarch(executable: str, flatpak_id: str | None) -> bool:
@@ -362,13 +307,14 @@ class EmulatorSettings(Panel):
             QMessageBox.warning(self, "Find Emulator", "Select a console first.")
             return
         dialog = DiscoveryDialog(self, self._shell, self._services.launch,
-                                 console_id, self.console.currentText())
+                                 console_id, self.console.currentText(), home=self.home)
+        self._discovery = dialog
 
         def chosen() -> None:
             candidate = dialog.candidate
-            if candidate is None:
+            if (candidate is None or self._closed or self.console.currentData() != console_id
+                    or not self._display.matches(self._shell.display())):
                 return
-            self._edit_started()
             previous_id = self._flatpak[0] if self._flatpak else None
             previous_retroarch = self._looks_like_retroarch(
                 self.executable.text(), previous_id)
@@ -383,67 +329,18 @@ class EmulatorSettings(Panel):
                 self.core.clear()
             self._updating = True
             try:
-                self.executable.setText(str(candidate.executable))
+                self.executable.setText(display_path(candidate.executable, self.home))
             finally:
                 self._updating = False
             self._set_flatpak(candidate.flatpak_id, candidate.installation,
                               refresh_cores=False)
             self._refresh_cores()
+            self.source_changed.emit()
+
+        def finished(_result: int) -> None:
+            self._discovery = None
+            dialog.deleteLater()
 
         dialog.accepted.connect(chosen)
-        dialog.finished.connect(dialog.deleteLater)
+        dialog.finished.connect(finished)
         dialog.open()
-
-    def _save(self) -> None:
-        console_id = self.console.currentData()
-        executable = self.executable.text().strip()
-        if console_id is None or not executable:
-            QMessageBox.warning(self, "Save Emulator", "A console and emulator executable are required.")
-            return
-        core = self.core.text().strip()
-        app_id, installation = self._flatpak or (None, None)
-        config = EmulatorConfig(console_id, Path(executable), self.arguments.text().strip() or None,
-                                Path(core) if core else None, app_id, installation)
-        save = self._services.foundation.emulators.save
-        generation = self._generation
-        self.save.setEnabled(False)
-
-        def complete(_: None) -> None:
-            self.save.setEnabled(True)
-            if generation == self._generation:
-                self._show_config(None)
-            self._changed()
-
-        def failed(error: Exception) -> None:
-            self.save.setEnabled(True)
-            self._warning(error)
-
-        self._shell.submit(lambda token: save(config), complete, failed)
-
-    def _remove_selected(self) -> None:
-        item = self.configured.currentItem()
-        if item is None:
-            QMessageBox.information(self, "Emulators", "Select a configured emulator first.")
-            return
-        self._remove(item.data(Qt.ItemDataRole.UserRole))
-
-    def _remove(self, console_id: int) -> None:
-        reply = QMessageBox.question(
-            self, "Remove emulator configuration",
-            "Remove this emulator configuration? ROM files on disk will remain in place.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel)
-        if reply != QMessageBox.StandardButton.Yes:
-            return
-        remove = self._services.foundation.emulators.remove
-
-        def complete(_: None) -> None:
-            if self.console.currentData() == console_id:
-                self._generation += 1
-                self._show_config(None)
-            self._changed()
-
-        self._shell.submit(lambda token: remove(console_id), complete, self._warning)
-
-    def _changed(self) -> None:
-        self._shell.notify_changes(frozenset({"emulators"}))

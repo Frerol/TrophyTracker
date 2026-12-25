@@ -8,15 +8,16 @@ from threading import Event, Lock, Thread
 from typing import Generic, TypeVar
 
 from .diagnostics import redactor
-from .errors import BusyError, Cancelled, TrackerError
+from .errors import BusyError, Cancelled, RateLimitError, TrackerError
 
 _log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
 class Cancellation:
-    def __init__(self) -> None:
+    def __init__(self, report_wait: Callable[[str | None], None] | None = None) -> None:
         self._event = Event()
+        self._report_wait = report_wait
 
     def cancel(self) -> None:
         self._event.set()
@@ -32,6 +33,17 @@ class Cancellation:
     def wait(self, seconds: float) -> None:
         if self._event.wait(seconds):
             self.check()
+
+    def wait_with_status(self, seconds: float, message: str) -> None:
+        if self._report_wait is None:
+            self.wait(seconds)
+            return
+        self._report_wait(message)
+        try:
+            self.wait(seconds)
+        finally:
+            if not self.cancelled:
+                self._report_wait(None)
 
 
 class JobState(StrEnum):
@@ -127,16 +139,27 @@ class Jobs:
                 raise BusyError(self._active.name)
             self._sequence += 1
             job_id = self._sequence
-            token = Cancellation()
-            handle: JobHandle[T] = JobHandle(job_id, token)
-            self._token = token
             self._active = JobSnapshot(job_id, name, account_id, JobState.RUNNING)
             self._finished.clear()
+            current = JobProgress(name)
 
             def report(progress: JobProgress) -> None:
+                nonlocal current
+                current = progress
                 with self._lock:
                     self._active = JobSnapshot(job_id, name, account_id, JobState.RUNNING, progress)
                     self._progress = self._active
+
+            def report_wait(message: str | None) -> None:
+                progress = (JobProgress(current.phase, current.completed, current.total, message)
+                            if message else current)
+                with self._lock:
+                    self._active = JobSnapshot(job_id, name, account_id, JobState.RUNNING, progress)
+                    self._progress = self._active
+
+            token = Cancellation(report_wait)
+            handle: JobHandle[T] = JobHandle(job_id, token)
+            self._token = token
 
             def run() -> None:
                 state = JobState.FAILED
@@ -148,6 +171,8 @@ class Jobs:
                 except Cancelled:
                     handle._error = Cancelled("The job was cancelled. Completed work was kept.")
                     state = JobState.CANCELLED
+                except RateLimitError as error:
+                    handle._error = RateLimitError(redactor.redact(str(error)), error.retry_seconds)
                 except TrackerError as error:
                     handle._error = TrackerError(redactor.redact(str(error)))
                 except BaseException:

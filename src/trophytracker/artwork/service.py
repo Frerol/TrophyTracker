@@ -9,13 +9,14 @@ import os
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from uuid import uuid4
 
 import requests
 
+from ..console_names import console_name
 from ..domain import CatalogFilter, Game
-from ..errors import StorageError, ValidationError
+from ..errors import StorageError, TrackerError, ValidationError
 from ..foundation import Foundation
 from ..jobs import Cancellation
 from ..roms import rom_title
@@ -26,8 +27,11 @@ from .imaging import (MAX_IMAGE_PIXELS, ImageError, decode_square, encode_png,
 from .libretro import LibretroArt
 from .local import LocalArtwork
 from .models import ArtRequest, ArtworkImage
-from .network import (RA_PAYLOAD_LIMIT, RA_TIMEOUT, fetch_bytes,
+from .network import (RA_PAYLOAD_LIMIT, RA_TIMEOUT, FetchResult, fetch_bytes,
                       retroachievements_url)
+
+if TYPE_CHECKING:
+    from ..sync import WebApi
 
 _log = logging.getLogger(__name__)
 
@@ -87,10 +91,12 @@ class Artwork:
 
     def __init__(self, foundation: Foundation,
                  suggest: Callable[..., Game | None],
-                 session_factory: Callable[[], requests.Session] = requests.Session) -> None:
+                 session_factory: Callable[[], requests.Session] = requests.Session, *,
+                 api: WebApi | None = None) -> None:
         self._foundation = foundation
         self._suggest = suggest
         self._session_factory = session_factory
+        self._api = api
         self._sessions = threading.local()
         self._cache = DiskCache(foundation.paths)
         self._local = LocalArtwork(foundation.paths, self._cache, self._session)
@@ -99,8 +105,6 @@ class Artwork:
         self._coalescer = Coalescer()
         self._lock = threading.Lock()
         self._failures: dict[ArtRequest, float] = {}
-        self._console_lock = threading.Lock()
-        self._console_names: dict[int, str] = {}
 
     def _session(self) -> Any:
         session = getattr(self._sessions, "value", None)
@@ -207,26 +211,11 @@ class Artwork:
     def clear_decoded(self) -> None:
         self._decoded.clear()
 
-    def _console_name(self, console_id: int, fallback: str | None) -> str | None:
-        with self._console_lock:
-            cached = self._console_names.get(console_id)
-        if cached is not None:
-            return cached
+    def _console_name(self, console_id: int, fallback: str | None) -> str:
         try:
-            consoles = self._foundation.catalog.consoles()
-        except Exception:
-            return fallback
-        found: dict[int, str] = {}
-        name = None
-        for console in consoles:
-            found[console.id] = console.name
-            if console.id == console_id:
-                name = console.name
-        if found:
-            with self._console_lock:
-                for key, value in found.items():
-                    self._console_names.setdefault(key, value)
-        return name if name is not None else fallback
+            return self._foundation.catalog.console_name(console_id, fallback)
+        except TrackerError:
+            return console_name(console_id, fallback)
 
     def _load_uncached(self, request: ArtRequest,
                        token: Cancellation) -> ArtworkImage | None:
@@ -315,6 +304,14 @@ class Artwork:
         return self._libretro.cover(game.title, game.console_id, console_name,
                                      request.size, token)
 
+    def _fetch_ra(self, url: str, token: Cancellation) -> FetchResult:
+        token.check()
+        session = self._session()
+        if self._api is not None and not self._api.artwork_allowed():
+            return FetchResult(None, None)
+        return fetch_bytes(session, url, token, timeout=RA_TIMEOUT, max_bytes=RA_PAYLOAD_LIMIT,
+                           rate_limited=self._api.artwork_rate_limited if self._api is not None else None)
+
     def _ra_fragment(self, fragment: str | None, size: int, cache_name: str,
                      token: Cancellation) -> ArtworkImage | None:
         url = retroachievements_url(fragment)
@@ -336,8 +333,7 @@ class Artwork:
             again = self._cache.read_valid_image(cache_path)
             if again is not None:
                 return again
-            result = fetch_bytes(self._session(), url, token, timeout=RA_TIMEOUT,
-                                 max_bytes=RA_PAYLOAD_LIMIT)
+            result = self._fetch_ra(url, token)
             if result.status != 200 or result.data is None:
                 return None
             try:
@@ -383,8 +379,7 @@ class Artwork:
             again = self._cache.read_valid_image(cache_path)
             if again is not None:
                 return again
-            result = fetch_bytes(self._session(), url, token, timeout=RA_TIMEOUT,
-                                 max_bytes=RA_PAYLOAD_LIMIT)
+            result = self._fetch_ra(url, token)
             if result.status != 200 or result.data is None:
                 return None
             try:

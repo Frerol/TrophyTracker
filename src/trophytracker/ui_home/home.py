@@ -13,10 +13,11 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from ..console_names import console_name
 from ..artwork import ArtRequest
 from ..diagnostics import redactor
 from ..domain import LibraryEntry, ProfileStats, RomCopy
-from ..errors import BusyError, TrackerError
+from ..errors import BusyError, RateLimitError, TrackerError
 from ..jobs import JobSnapshot
 from ..launch import MissingEmulatorError, MissingRomError
 from ..ui_shell.components import Button, ModeProgress, Panel, label, search_field, status_pill
@@ -112,6 +113,7 @@ class HomePage(Page):
         self._manual_job = None
         self._automatic_job = None
         self._sync_error = ""
+        self._sync_limited = False
         self._artwork = []
         self._art_inflight = 0
         self._playing = set()
@@ -127,9 +129,12 @@ class HomePage(Page):
         self._fresh = label("")
         title.addWidget(self._fresh)
         header.addLayout(title, 1)
-        self._sync_button = Button("Sync now", variant="primary")
+        self._sync_button = Button("Sync Profile", variant="primary")
         self._sync_button.clicked.connect(lambda: self._sync_profile(force=True))
         header.addWidget(self._sync_button)
+        self._cancel_sync = Button("Cancel sync", compact=True)
+        self._cancel_sync.clicked.connect(self._cancel_profile)
+        header.addWidget(self._cancel_sync)
         layout.addLayout(header)
         self._feedback = wrapped("")
         layout.addWidget(self._feedback)
@@ -229,6 +234,7 @@ class HomePage(Page):
         self._data = None
         self._rows_key = None
         self._sync_error = ""
+        self._sync_limited = False
         self._manual_job = self._automatic_job = None
         self._playing.clear()
         self._artwork.clear()
@@ -336,17 +342,26 @@ class HomePage(Page):
         self._fresh.setText(_freshness(timestamp, datetime.now(UTC)) if account else "No account selected")
         active = self._services.foundation.jobs.active()
         manual = self._manual_job is not None
-        own = manual or (active is not None and active.id == self._automatic_job)
-        self._sync_button.setText("Syncing…" if manual else "Sync now")
+        handle = self._manual_job or self._automatic_job
+        own = active is not None and handle is not None and active.id == handle.id
+        self._sync_button.setText("Syncing…" if manual else "Sync Profile")
         self._sync_button.setEnabled(account is not None and active is None and not manual)
+        self._cancel_sync.setVisible(own)
         text = ""
-        if active is not None and not own:
+        if own and active.progress and active.progress.detail:
+            text = active.progress.detail
+        elif active is not None and not own:
             text = f"{active.name} is running."
         elif self._sync_error and not manual:
-            text = "Unable to sync. Showing cached data."
+            text = self._sync_error if self._sync_limited else "Unable to sync. Showing cached data."
         self._feedback.setText(text)
         self._feedback.setToolTip(self._sync_error)
         self._feedback.setVisible(bool(text))
+
+    def _cancel_profile(self) -> None:
+        handle = self._manual_job or self._automatic_job
+        if handle is not None:
+            handle.cancel()
 
     def _sync_profile(self, *, force: bool) -> None:
         account = self._display.account
@@ -358,6 +373,7 @@ class HomePage(Page):
         sync, library = self._services.sync, self._services.library
         if force:
             self._sync_error = ""
+            self._sync_limited = False
 
         def work(ctx):
             result = sync.profile(ctx, force=force)
@@ -368,9 +384,10 @@ class HomePage(Page):
         def done(_result):
             if force:
                 self._manual_job = None
-                self._sync_error = ""
             else:
                 self._automatic_job = None
+            self._sync_error = ""
+            self._sync_limited = False
             self._header()
             self._read_home()
             self._shell.notify_changes(frozenset({"progress", "roms", "events"}))
@@ -381,9 +398,11 @@ class HomePage(Page):
         def failed(error):
             if force:
                 self._manual_job = None
-                self._sync_error = str(error)
             else:
                 self._automatic_job = None
+            self._sync_limited = isinstance(error, RateLimitError)
+            if force or self._sync_limited:
+                self._sync_error = str(error)
             self._header()
 
         try:
@@ -394,9 +413,9 @@ class HomePage(Page):
             failed(error)
         else:
             if force:
-                self._manual_job = handle.id
+                self._manual_job = handle
             else:
-                self._automatic_job = handle.id
+                self._automatic_job = handle
             self._header()
 
     def _read_home(self, *, opportunistic: bool = False) -> None:
@@ -489,7 +508,7 @@ class HomePage(Page):
         self._read_home()
 
     def _continue_row(self, entry: LibraryEntry, data: _HomeData) -> QWidget:
-        console = data.consoles.get(entry.console_id, f"Console {entry.console_id}")
+        console = console_name(entry.console_id, data.consoles.get(entry.console_id))
         copy = max(entry.copies, key=_copy_time)
         route = GameRoute(entry.game.id) if entry.game else None
         row = _ContinueGameRow(self._shell, route) if route else Panel()

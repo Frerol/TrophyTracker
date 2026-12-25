@@ -25,6 +25,7 @@ QWidget {{ color: {text}; font-size: 14px; }}
 QMainWindow, QDialog, QWidget[role="page"] {{ background: {background}; }}
 QFrame[role="sidebar"] {{ background: {sidebar}; }}
 QFrame[role="panel"] {{ background: {panel}; border: 2px solid transparent; border-radius: 12px; }}
+QFrame[role="panel"][highlighted="true"] {{ border-color: {gold}; }}
 QLabel[role="title"] {{ font-family: "@display@"; font-size: 28px; font-weight: bold; }}
 QLabel[role="heading"] {{ font-family: "@display@"; font-size: 16px; }}
 QLabel[role="metric"] {{ font-family: "@display@"; font-size: 32px; font-weight: bold; }}
@@ -39,6 +40,7 @@ QLabel[role="pill"][tone="success"] {{ color: {turquoise}; }}
 QPushButton, QToolButton, QComboBox, QLineEdit {{
     min-height: 40px; padding: 0 10px; border: 2px solid {outline}; border-radius: 8px;
 }}
+QPushButton[overflow="true"]::menu-indicator {{ width: 0px; }}
 QPushButton, QToolButton {{ background: {raised}; border-color: {outline_raised}; }}
 QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {input}; }}

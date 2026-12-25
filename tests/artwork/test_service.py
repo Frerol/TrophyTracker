@@ -5,10 +5,11 @@ from unittest import mock
 
 from PIL import Image
 
-from trophytracker.artwork import ArtRequest, ArtworkImage
+from trophytracker.artwork import ArtRequest, Artwork, ArtworkImage
 from trophytracker.artwork.imaging import decode_square
-from trophytracker.errors import Cancelled, NotFoundError, ValidationError
+from trophytracker.errors import Cancelled, NotFoundError, RateLimitError, ValidationError
 from trophytracker.jobs import Cancellation
+from trophytracker.sync import WebApi
 
 from tests.artwork.helpers import (ArtworkCase, FakeResponse, image_bytes,
                                    json_bytes)
@@ -16,6 +17,37 @@ from tests.support import NOW
 
 
 class ServiceTests(ArtworkCase):
+    def test_retroachievements_artwork_obeys_and_can_start_api_cooldown(self) -> None:
+        """PLAN-NET-2: cached images still load and RA network requests share the wait."""
+        from tests.sync.test_api import Response, VirtualToken
+
+        token = VirtualToken()
+        owner = self.app.accounts.credentials(self.owner)
+        api_session = mock.Mock()
+        api_session.get.return_value = Response(429, hint="600")
+        api = WebApi(lambda: api_session, monotonic=lambda: token.now, clock=lambda: NOW)
+        art = Artwork(self.app, self.suggest, lambda: self.session, api=api)
+        cached = ArtRequest("award", 16, fragment="/Badge/cached.png")
+        png = image_bytes()
+        self.session.handler = lambda url, timeout: FakeResponse(png)
+        self.assertIsNotNone(art.load(cached, token))
+        with self.assertRaises(RateLimitError):
+            api.get("API_GetConsoleIDs.php", owner, {}, token, bulk=True)
+        self.assertIsNotNone(art.load(cached, token))
+        self.assertIsNone(art.load(ArtRequest("award", 16, fragment="/Badge/uncached.png"), token))
+        self.assertEqual(len(self.session.calls), 1)
+
+        token.now = 600
+        response = FakeResponse(status=429)
+        response.headers = {"Retry-After": "86400"}
+        self.session.handler = lambda url, timeout: response
+        self.assertIsNone(art.load(ArtRequest("award", 16, fragment="/Badge/other.png"), token))
+        self.assertEqual(len(self.session.calls), 2)
+        with self.assertRaises(RateLimitError) as result:
+            api.get("API_GetUserSummary.php", owner, {}, token)
+        self.assertEqual(result.exception.retry_seconds, 86400)
+        self.assertEqual(api_session.get.call_count, 1)
+
     def test_models_are_immutable_frozen_records(self) -> None:
         """ARCHITECTURE ArtRequest, ArtworkImage."""
         request = ArtRequest("game", 32)

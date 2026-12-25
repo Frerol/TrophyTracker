@@ -1,6 +1,7 @@
 """Bounded HTTP retrieval and RetroAchievements image URL handling."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -32,7 +33,8 @@ def _close(response: Any) -> None:
 
 
 def fetch_bytes(session: Any, url: str, token: Cancellation, *, timeout: Any,
-                max_bytes: int | None) -> FetchResult:
+                max_bytes: int | None,
+                rate_limited: Callable[[str | None, str | None], None] | None = None) -> FetchResult:
     """Perform one bounded GET request without exposing transport details."""
     token.check()
     response = None
@@ -45,6 +47,9 @@ def fetch_bytes(session: Any, url: str, token: Cancellation, *, timeout: Any,
         status = getattr(response, "status_code", None)
         if not isinstance(status, int):
             status = None
+        if status == 429 and rate_limited is not None:
+            headers = getattr(response, "headers", {})
+            rate_limited(headers.get("Retry-After"), headers.get("Date"))
         if status != 200:
             token.check()
             return FetchResult(None, status)

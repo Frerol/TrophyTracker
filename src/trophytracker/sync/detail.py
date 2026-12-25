@@ -1,7 +1,7 @@
 """Normalize the per-game progress endpoint without conflating modes."""
 from datetime import datetime, timedelta
 
-from ..domain import DetailAchievement, GameDetail, ModeUnlock
+from ..domain import Completion, DetailAchievement, GameDetail, ModeUnlock
 from ..errors import RequestError
 from ..jobs import Cancellation
 from .normalize import api_time, image_url, integer, object_response, string
@@ -21,16 +21,18 @@ def _earlier(candidate: datetime | None, hardcore: datetime | None) -> datetime 
 
 
 def decode_detail(value: object, game_id: int, checked_at: datetime,
-                  token: Cancellation) -> GameDetail:
+                  token: Cancellation, *, event: bool = False) -> GameDetail:
     response = object_response(value, "Game progress")
     if integer(response.get("ID")) != game_id:
         raise RequestError("RetroAchievements did not return progress for this game and account.")
     entries = response.get("Achievements")
     total = integer(response.get("NumAchievements"))
-    if entries == [] and total == 0:
-        entries = {}
-    rows = object_response(entries, "Achievement lookup")
-    if total is not None and len(rows) != total:
+    counts_only = event and entries in (None, [])
+    if counts_only or (entries == [] and total == 0):
+        rows = {}
+    else:
+        rows = object_response(entries, "Achievement lookup")
+    if total is not None and len(rows) != total and not counts_only:
         raise RequestError("RetroAchievements returned an incomplete achievement list.")
     achievements = []
     seen = set()
@@ -57,5 +59,8 @@ def decode_detail(value: object, game_id: int, checked_at: datetime,
             integer(row.get("Points")), string(row.get("BadgeName")),
             ModeUnlock(hard_state, hardcore), soft, integer(row.get("DisplayOrder")),
         ))
+    earned = integer(response.get("NumAwardedToUser")) if event else None
+    completion = (Completion.from_counts(game_id, earned, total, synced_at=checked_at)
+                  if earned is not None and total is not None else None)
     return GameDetail(tuple(achievements), checked_at, image_url(response.get("ImageBoxArt")),
-                      integer(response.get("ForumTopicID")) or None)
+                      integer(response.get("ForumTopicID")) or None, completion)

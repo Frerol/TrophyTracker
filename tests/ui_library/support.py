@@ -79,6 +79,7 @@ class FakeArtwork:
 class FakeLibrary:
     def __init__(self) -> None:
         self.scan_calls: list[int | None] = []
+        self.selected_scan_calls: list[tuple[int, ...]] = []
         self.scan_file_calls: list[tuple[Path, int]] = []
         self.verify_calls = 0
         self.automatic_calls: list[tuple[int, ...]] = []
@@ -91,8 +92,11 @@ class FakeLibrary:
     def _empty() -> ScanResult:
         return ScanResult(0, 0, 0, 0, 0, 0)
 
-    def scan(self, ctx, *, folder_id=None) -> ScanResult:
-        self.scan_calls.append(folder_id)
+    def scan(self, ctx, *, folder_id=None, folder_ids: tuple[int, ...] = ()) -> ScanResult:
+        if folder_ids:
+            self.selected_scan_calls.append(folder_ids)
+        else:
+            self.scan_calls.append(folder_id)
         ctx.token.check()
         if self.scan_hook is not None:
             return self.scan_hook(ctx, folder_id)
@@ -132,6 +136,13 @@ class FakeSync:
     def __init__(self) -> None:
         self.hash_calls: list[bool] = []
         self.hash_hook = None
+        self.catalog_hook = None
+
+    def fetch_catalog(self, ctx, console_ids, *, if_stale=False) -> SyncSummary:
+        ctx.token.check()
+        if self.catalog_hook is not None:
+            return self.catalog_hook(ctx, console_ids, if_stale)
+        return SyncSummary()
 
     def console_hashes(self, ctx, *, automatic: bool = False) -> SyncSummary:
         self.hash_calls.append(automatic)
@@ -143,13 +154,9 @@ class FakeSync:
 
 class FakeLaunch:
     def __init__(self) -> None:
-        self.consoles: tuple[Console, ...] = ()
         self.play_game_calls: list[tuple[int, int]] = []
         self.play_copy_calls: list[tuple[int, int]] = []
         self.play_hook = None
-
-    def configurable_consoles(self) -> tuple[Console, ...]:
-        return self.consoles
 
     def play_game(self, account_id: int, game_id: int):
         self.play_game_calls.append((account_id, game_id))

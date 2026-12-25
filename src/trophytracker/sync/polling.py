@@ -51,6 +51,8 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
     refreshed = False
     cards = old.copy()
     error = None
+    cooldown = 0
+    rate_limited = False
     try:
         try:
             following = object_response(api.get("API_GetUsersIFollow.php", credentials,
@@ -68,7 +70,10 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
             token.check()
             foundation.accounts.get(account_id)
             try:
-                card = _activity_card(_summary(api, credentials, username, token), username)
+                summary = _summary(api, credentials, username, token)
+                card = _activity_card(summary, username)
+                last_game = summary.get("LastGame")
+                console_id = integer(last_game.get("ConsoleID")) if isinstance(last_game, dict) else None
             except (AuthenticationError, RateLimitError):
                 raise
             except RequestError as exc:
@@ -80,6 +85,7 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                 foundation.accounts.get(account_id)
                 try:
                     response = _game_progress(api, credentials, username, card.game_id, token)
+                    console_id = integer(response.get("ConsoleID")) or console_id
                     completion = Completion.from_counts(card.game_id, integer(response.get("NumAwardedToUser")),
                                                         integer(response.get("NumAchievements")))
                     card = replace(card, earned=completion.unlocked, total=completion.total,
@@ -89,10 +95,19 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                 except RequestError as exc:
                     error = str(exc)
                     stop = isinstance(exc, (AuthenticationError, RateLimitError))
+                    if isinstance(exc, RateLimitError):
+                        rate_limited = True
+                        cooldown = exc.retry_seconds
                     if ((cached := old.get(key)) and cached.game_id == card.game_id
                             and cached.console_name == card.console_name):
                         card = replace(card, earned=cached.earned, total=cached.total,
                                        played_seconds=cached.played_seconds)
+            if console_id is None and card.game_id is not None:
+                game = foundation.catalog.game(card.game_id)
+                console_id = game.console_id if game else None
+            if console_id is not None:
+                card = replace(card, console_name=foundation.catalog.console_name(
+                    console_id, card.console_name))
             token.check()
             foundation.accounts.get(account_id)
             refreshed = True
@@ -103,6 +118,9 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                 break
     except (AuthenticationError, RateLimitError) as exc:
         error = str(exc)
+        if isinstance(exc, RateLimitError):
+            rate_limited = True
+            cooldown = exc.retry_seconds
 
     token.check()
     foundation.accounts.get(account_id)
@@ -112,7 +130,7 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
         cards = old
     ordered = tuple(sorted(cards.values(), key=lambda card: card.last_seen or _OLDEST, reverse=True))
     retry = min(1500, (previous.retry_seconds if previous else 180) * 2) if error is not None else 180
-    return ActivityResult(ordered, clock(), partial, failed, retry, error)
+    return ActivityResult(ordered, clock(), partial, failed, max(retry, cooldown), error, rate_limited)
 
 
 def now_playing(foundation: Foundation, api: WebApi, clock: Callable[[], datetime], account_id: int,
@@ -152,7 +170,11 @@ def now_playing(foundation: Foundation, api: WebApi, clock: Callable[[], datetim
         foundation.accounts.get(account_id)
         now = clock()
         retry = min(900, (previous.retry_seconds if previous else 60) * 2)
-        notice = f"{exc} Retrying in {retry // 60} minutes."
+        if isinstance(exc, RateLimitError):
+            retry = max(retry, exc.retry_seconds)
+            notice = str(exc)
+        else:
+            notice = f"{exc} Retrying in {retry // 60} minutes."
         if previous is not None:
             return replace(previous, checked_at=now, retry_seconds=retry, notice=notice, new_unlocks=())
         return NowPlayingResult(source, game_id, title, presence, (), now, retry, notice)

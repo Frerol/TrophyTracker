@@ -15,6 +15,7 @@ class SyncSummary:
     new_events: int = 0
     rematched: int = 0
     remaining_unmatched: int = 0
+    notice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +41,7 @@ class ActivityResult:
     failed: bool
     retry_seconds: int
     error: str | None = None
+    rate_limited: bool = False
 
 
 @dataclass(frozen=True, slots=True)

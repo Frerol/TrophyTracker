@@ -23,14 +23,23 @@ machine, and the Android companion starts only after desktop 1.0.
 - [ ] Mark missable, progression and win condition achievements (PLAN-TYPE-1)
 - [ ] Sort the library by title, progress or last launched (PLAN-SORT-1)
 
+**Settings**, also in section 16
+
+- [x] Systems: emulator and ROM folders in one place, with readable console
+  names (PLAN-SYS-1 to PLAN-SYS-5)
+- [ ] Accounts, Sync and Backup sections (PLAN-SYS-6): the sections exist, their
+  final content comes with the new design
+
 **Safety and service use**, also in section 16
 
 - [x] Tell the user when an API key is not in the system vault (PLAN-SAFE-1)
 - [x] Save a safety copy before a restore (PLAN-SAFE-2) and state what a backup
   covers (PLAN-SAFE-3)
 - [x] Restore a backup when the current database is damaged (PLAN-SAFE-5)
-- [ ] Fetch followed-user activity only on request (PLAN-NET-1) and respect the
-  full wait time RetroAchievements asks for (PLAN-NET-2)
+- [ ] Fetch followed-user activity only on request (PLAN-NET-1)
+- [x] Respect the full wait time RetroAchievements asks for (PLAN-NET-2)
+- [x] Fetch game lists by console (PLAN-NET-3) and event progress on demand
+  (PLAN-NET-4)
 
 **Build and packaging**
 
@@ -41,6 +50,13 @@ machine, and the Android companion starts only after desktop 1.0.
   bundled tools, notices and assets, keyboard use, and display scaling
 
 **Real use, with the AppImage and a real account**
+
+A first round from source on 2026-12-25, on Linux with a real account, passed:
+sync, comparison with the website, scanning and launching one SNES game through
+an EmuDeck RetroArch launcher and one Wii game through Dolphin, use without a
+connection, and creating a backup. Restoring a backup, native and Flatpak
+RetroArch, GameCube and a larger library are still untested. The items below
+are checked once they pass with the AppImage.
 
 - [ ] Sync the profile and the catalog
 - [ ] Scan a real library and record how many ROMs stay unmatched, and why
@@ -70,8 +86,8 @@ machine, and the Android companion starts only after desktop 1.0.
 In this order. The requirements are in sections 15 and 16 of the
 [interface specification](spec/gui.md).
 
-1. Settings reorganization and full onboarding (PLAN-SET), with covers in the
-   full backup (PLAN-SAFE-4)
+1. Full onboarding (PLAN-SET-5) and what remains of PLAN-SET, with covers in
+   the full backup (PLAN-SAFE-4)
 2. Lists redesign (PLAN-LISTS), with the Want to Play import (PLAN-WANT-1)
 3. Choosing which copy to launch (PLAN-COPY-1) and multi-disc playlists
    (PLAN-DISC-1)
