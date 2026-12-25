@@ -74,14 +74,26 @@ In this order. The requirements are in sections 15 and 16 of the
 2. Lists redesign (PLAN-LISTS), with the Want to Play import (PLAN-WANT-1)
 3. Choosing which copy to launch (PLAN-COPY-1) and multi-disc playlists
    (PLAN-DISC-1)
-4. Own recent unlocks (PLAN-UNLOCK-1) and the Almost there filter (PLAN-NEAR-1)
-5. Catalog restyle, screen states and accessibility review (PLAN-X)
+4. ROM help: why a file is not recognized (PLAN-WHY-1) and moving a ROM folder
+   (PLAN-MOVE-1)
+5. Achievement help: rarity (PLAN-RARE-1), pinned goals and notes (PLAN-NOTE-1)
+6. Own recent unlocks (PLAN-UNLOCK-1) and the Almost there filter (PLAN-NEAR-1)
+7. What to play now (PLAN-PICK-1)
+8. Catalog restyle, screen states and accessibility review (PLAN-X)
 
 **Done when** these are released on both platforms and two weeks of regular use
 pass without data loss, crashes or a blocking bug.
 
-**After 1.0:** tray mode (PLAN-TRAY). It comes last because it depends on
-investigating how to detect running emulators and read their logs.
+If 1.0 grows too large, postpone multi-disc playlists and What to play now
+first.
+
+**After 1.0**
+
+- Achievement set changes (PLAN-DIFF-1)
+- Duplicate ROM report (PLAN-DUP-1)
+- Controller mode (PLAN-PAD-1)
+- Tray mode (PLAN-TRAY), last because it depends on investigating how to detect
+  running emulators and read their logs
 
 ## 4. Android companion — planned, blocked by desktop 1.0
 
