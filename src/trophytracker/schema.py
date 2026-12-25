@@ -1,6 +1,6 @@
 """Native schema and ordered migrations. Historical sources use legacy import."""
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 MIGRATIONS = {
     26: (
@@ -114,5 +114,18 @@ MIGRATIONS = {
             hardcore INTEGER, softcore INTEGER, hardcore_at TEXT, softcore_at TEXT, display_order INTEGER,
             PRIMARY KEY(account_id, game_id, achievement_id),
             FOREIGN KEY(account_id, game_id) REFERENCES game_detail ON DELETE CASCADE)""",
+    ),
+    30: (
+        """CREATE TABLE play_session (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL REFERENCES account ON DELETE CASCADE,
+            game_id INTEGER REFERENCES game ON DELETE SET NULL,
+            rom_id INTEGER REFERENCES rom ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            console_id INTEGER NOT NULL REFERENCES console,
+            emulator TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            duration_seconds INTEGER CHECK(duration_seconds IS NULL OR duration_seconds >= 0))""",
+        """CREATE INDEX play_session_owner ON play_session(account_id, started_at DESC, id DESC)""",
     ),
 }

@@ -209,3 +209,32 @@
   System and saves it in the Library folder manager. Scanning is requested
   separately. Existing folder assignments and removal confirmations still
   apply.
+- PLAN-SESSION-1: Migration 30 adds `play_session` with account, nullable game
+  and ROM references, a stored title snapshot, console ID, emulator label, UTC
+  start time, and nullable duration in seconds. Account deletion cascades
+  sessions; deleting a game or ROM sets its session reference to NULL and keeps
+  the row identifiable through the stored title and console. Account removal
+  counts report the category as `sessions`.
+- PLAN-SESSION-1: A session row is committed immediately after successful
+  process creation with an unknown (`NULL`) duration, then completed by one
+  daemon watcher thread blocked in `process.wait()` without polling. Duration
+  is the nonnegative integer difference of `time.monotonic()` readings from
+  launch to observed exit, never derived from wall-clock time, so system clock
+  changes do not alter it. Start time is stored in UTC. Suspend is not detected
+  or corrected from the wall clock: the raw platform monotonic clock is used,
+  so on platforms whose monotonic clock pauses during suspend (such as Linux
+  `CLOCK_MONOTONIC`) suspended time is excluded, and where it continues it is
+  included. We do not attempt to estimate or add suspend time.
+- PLAN-SESSION-1: The exit of a native emulator executable is the observed
+  end. Flatpak and script launchers (`.sh`, `.bat`, `.cmd`, including EmuDeck)
+  normally stay until the emulator closes, so their exit counts too, unless it
+  comes within 60 seconds. Such an early exit may only mean that the launcher
+  handed the game over, so the duration stays unknown. The stored emulator
+  label is the existing display name (`emulator_display_name`), with the
+  executable path as fallback. Period reads in the typed `Sessions` repository
+  are half-open: start inclusive, end exclusive, newest first. A storage
+  failure while starting or finishing a session is logged as a warning and
+  never turns a successful launch into a failure; failures leave the row with
+  its unknown duration instead of losing the session. Session rows are local
+  only and are included in backups and portable exports by copying the
+  database.

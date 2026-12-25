@@ -53,6 +53,7 @@ or opens the application database.
 | `accounts`, `preferences` | Selection, vault/fallback coordination and scoped typed preferences |
 | `catalog`, `progress` | Console, game, achievement, hash and median metadata, completion, awards and event discovery |
 | `lists`, `roms`, `emulators` | List memberships, shared Blocked predicate, index and folders, emulator configuration |
+| `sessions` | Stored play sessions for launches started by TrophyTracker |
 | `maintenance`, `import_store` | Native backup/export primitives and normalized legacy write boundary |
 | `child_process` | Host environment and serialized Windows child creation |
 | `jobs`, `foundation` | Coordinated work, cooperative cancellation and dependency construction |
@@ -102,6 +103,12 @@ fake adapters and deterministic clocks.
   generation to drop stale UI results even after switching away and back.
   Search/image requests also carry a view-specific generation. Service
   callbacks reporting partial results only enqueue immutable records.
+- Each successful local launch retains its process handle and starts one daemon
+  watcher thread that blocks in `process.wait()` without polling. The watcher
+  removes the live session, computes duration from a monotonic clock when the
+  end is observable, and finishes the stored row on that worker thread. Closing
+  the application never joins the watcher or terminates the emulator; the row
+  written at launch already holds an unknown duration.
 - Every loop checks cancellation before taking another work item. Rate
   pacing/backoff uses `Cancellation.wait`. A request in progress may return
   within its configured timeout. Cancel stops new units and leaves committed
@@ -402,6 +409,13 @@ applicable. Hashing and launch use the same host environment adapter. On
 Windows, use the foundation's `spawn_child` for emulator, Dolphin and Flatpak
 process creation so they share the same lock. The launch package's
 `child_environment` remains the public adapter for the hasher constructor.
+After a successful spawn, the launch stores a `PlaySession` with an unknown
+duration before returning and starts one daemon watcher thread that blocks in
+`process.wait()`. Process exit completes the row with a monotonic duration. A
+Flatpak or script launcher that exits within 60 seconds may have handed the
+game over, so its duration stays unknown. A storage
+failure never turns a successful spawn into a launch failure. The watcher is
+never joined or asked to terminate the emulator when the application closes.
 
 ### Legacy import + backup — `trophytracker.transfer`
 
@@ -782,6 +796,17 @@ class EmulatorConfig:
     flatpak_id: str | None = None
     installation: str | None = None
 
+class PlaySession:
+    id: int
+    account_id: int
+    game_id: int | None
+    rom_id: int | None
+    title: str
+    console_id: int
+    emulator: str
+    started_at: datetime
+    duration_seconds: int | None = None
+
 class GameList:
     id: int
     account_id: int
@@ -1065,6 +1090,27 @@ console through `ImportStore.folder`. When `save_scan` updates an existing
 copy, it retains its console, detection time, launch time and manual match.
 Both forget methods remove index records only.
 
+### `trophytracker.sessions`
+
+```python
+class Sessions:
+    def __init__(self, db: Database) -> None: ...
+    def start(self, account_id: int, game_id: int | None, rom_id: int | None, title: str,
+              console_id: int, emulator: str, started_at: datetime) -> PlaySession: ...
+    def finish(self, session: PlaySession, duration_seconds: int | None) -> PlaySession | None: ...
+    def for_account(self, account_id: int, start: datetime | None = None,
+                    end: datetime | None = None) -> tuple[PlaySession, ...]: ...
+
+```
+
+`start` writes a session row with an unknown duration and stores the start time
+in UTC. `finish` records the observed nonnegative duration only once; it is
+idempotent and returns `None` when that session no longer exists, as after
+account removal or a restored backup, even if its ID was reused. `for_account` returns sessions newest first and treats `start`
+as inclusive and `end` as exclusive. Deleting an account cascades its sessions;
+deleting a game or ROM keeps the session by nulling its foreign keys while the
+stored title and console remain. Account removal counts include `sessions`.
+
 ### `trophytracker.emulators`
 
 ```python
@@ -1174,6 +1220,7 @@ class Foundation:
     maintenance: DatabaseMaintenance
     jobs: Jobs
     import_store: ImportStore
+    sessions: Sessions
 
 def open_foundation(paths: AppPaths, *, vault: Vault | None=None) -> Foundation: ...
 ```

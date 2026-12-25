@@ -1,16 +1,34 @@
 from pathlib import Path
+from threading import Condition, Event
 
 
 class FakeProcess:
     def __init__(self, *, pid: int = 4321, returncode: int | None = None) -> None:
         self.pid = pid
-        self.returncode = returncode
+        self._condition = Condition()
+        self._returncode = returncode
+        self._abandoned = False
         self.terminated = False
         self.killed = False
         self.waits = 0
+        self.polls = 0
+        self.waiting = Event()
+
+    @property
+    def returncode(self) -> int | None:
+        with self._condition:
+            return self._returncode
+
+    @returncode.setter
+    def returncode(self, value: int | None) -> None:
+        with self._condition:
+            self._returncode = value
+            self._condition.notify_all()
 
     def poll(self) -> int | None:
-        return self.returncode
+        with self._condition:
+            self.polls += 1
+            return self._returncode
 
     def terminate(self) -> None:
         self.terminated = True
@@ -18,9 +36,25 @@ class FakeProcess:
     def kill(self) -> None:
         self.killed = True
 
+    def abandon(self) -> None:
+        """Release a blocked wait as if the observer process disappeared."""
+        with self._condition:
+            self._abandoned = True
+            self._condition.notify_all()
+
     def wait(self, timeout: float | None = None) -> int:
-        self.waits += 1
-        return 0 if self.returncode is None else self.returncode
+        with self._condition:
+            self.waits += 1
+            self.waiting.set()
+            if self._returncode is None and not self._abandoned:
+                predicate = lambda: self._returncode is not None or self._abandoned
+                if timeout is None:
+                    self._condition.wait_for(predicate)
+                else:
+                    self._condition.wait_for(predicate, timeout)
+            if self._abandoned:
+                raise OSError("The observing process closed.")
+            return 0 if self._returncode is None else self._returncode
 
 
 class FakeInventoryProcess(FakeProcess):

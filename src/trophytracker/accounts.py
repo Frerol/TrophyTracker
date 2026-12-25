@@ -22,6 +22,7 @@ _REMOVAL_COUNTS = (
     ("badges", "award"),
     ("unlocked achievements", "unlock"),
     ("notifications", "notification"),
+    ("sessions", "play_session"),
 )
 
 

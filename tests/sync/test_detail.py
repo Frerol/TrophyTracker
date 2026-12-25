@@ -90,4 +90,4 @@ class CachedDetailTests(FoundationTest):
         self.assertEqual(second.hardcore, ModeUnlock())
         self.assertEqual(second.softcore, ModeUnlock())
         with self.app.database.transaction() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 30)

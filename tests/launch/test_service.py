@@ -2,6 +2,7 @@ from datetime import timedelta
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from threading import enumerate as active_threads
 import unittest
 from unittest import mock
 
@@ -39,6 +40,12 @@ class LaunchServiceTests(FoundationTest):
         self.addCleanup(patcher.stop)
         self.launch = Launch(self.app)
 
+    def _join_watchers(self, initial: set, pid: int | None = None) -> None:
+        for thread in active_threads():
+            if (thread not in initial and thread.name.startswith("trophytracker-launch-")
+                    and (pid is None or thread.name.endswith(f"-{pid}"))):
+                thread.join(5)
+
     def _fake_spawn(self, argv: tuple[str, ...]) -> FakeProcess:
         process = FakeProcess(pid=5000 + len(self.spawned))
         self.spawned.append((argv, process))
@@ -63,6 +70,7 @@ class LaunchServiceTests(FoundationTest):
         self.app.emulators.save(EmulatorConfig(
             5, Path("/opt/emu"), arguments='--fullscreen "{rom_path}"',
         ))
+        initial = set(active_threads())
         result = self.launch.play_copy(self.alice, copy.id)
         self.assertEqual(len(self.spawned), 1)
         argv, process = self.spawned[0]
@@ -80,6 +88,7 @@ class LaunchServiceTests(FoundationTest):
         self.assertEqual(self.launch.session(self.alice), session)
         self.assertIsNone(self.launch.session(self.bob))
         process.returncode = 0
+        self._join_watchers(initial, process.pid)
         self.assertIsNone(self.launch.session(self.alice))
 
     def test_play_game_prefers_recent_existing_copy(self) -> None:
@@ -198,11 +207,13 @@ class LaunchServiceTests(FoundationTest):
         alice_copy = self.add_copy("same.gba", account_id=self.alice)
         bob_copy = self.add_copy("same.gba", account_id=self.bob)
         self.app.emulators.save(EmulatorConfig(5, Path("/opt/emu")))
+        initial = set(active_threads())
         alice_result = self.launch.play_copy(self.alice, alice_copy.id)
         bob_result = self.launch.play_copy(self.bob, bob_copy.id)
         self.assertEqual(self.launch.session(self.alice), alice_result.session)
         self.assertEqual(self.launch.session(self.bob), bob_result.session)
         self.spawned[0][1].returncode = 0
+        self._join_watchers(initial, self.spawned[0][1].pid)
         self.assertIsNone(self.launch.session(self.alice))
         self.assertEqual(self.launch.session(self.bob), bob_result.session)
 
