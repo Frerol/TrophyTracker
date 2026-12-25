@@ -4,7 +4,7 @@ from threading import Event
 from types import SimpleNamespace
 
 from tests.support import FoundationTest, NOW
-from trophytracker.domain import Achievement, Completion, Console, Fingerprint, Game, GameType, MetadataKind, Outcome
+from trophytracker.domain import Achievement, Completion, Console, EmulatorConfig, Fingerprint, Game, GameType, MetadataKind, Outcome
 from trophytracker.errors import AuthenticationError, BusyError, Cancelled, NotFoundError, RateLimitError, RequestError, ValidationError
 from trophytracker.jobs import Cancellation, JobContext, JobState
 from trophytracker.sync import Sync
@@ -79,42 +79,88 @@ class SyncTest(FoundationTest):
         self.api.add("GetUserCompletionProgress", completion)
         self.api.add("GetUserAwards", {"VisibleUserAwards": list(awards)})
 
-    def test_sync_08_09_20_21_22_35_37_38_40_combined_order_and_discovery(self):
+    def test_plan_net_3_4_scoped_combined_and_discovery(self):
+        """PLAN-NET-3, PLAN-NET-4, SYNC-21/37/38/40: scoped, reusable catalog and discovery."""
         self.api.add("GetGameList", [game_row(910)])
-        self.api.add("GetGameInfoAndUserProgress", event_progress())
+        self.api.add("GetAchievementOfTheWeek", {})
         self.assertEqual(self.sync.events(self.ctx).new_events, 0)
-        self.app.catalog.save_games([Game(843, 27, "Original", detail_sync=NOW)])
+        self.app.catalog.save_games([Game(843, 27, "Original", detail_sync=NOW),
+                                     Game(900, 28, "Cached", catalog_sync=NOW)])
         self.app.catalog.save_achievements(843, [Achievement(10, 843, "Detail", "", 5)])
-        self.api.add("GetConsoleIDs", [{"ID": 27, "Name": "System"}, {"ID": 101, "Name": "Events"},
-                                       {"ID": 102, "Name": "Standalone"}])
+        self.app.emulators.save(EmulatorConfig(27, self.paths.root / "emulator"))
+        self.app.roms.save_folder(self.account, self.paths.root / "folder", 3)
+        unmatched = self.rom("new.rom", 4, "aa")
+        self.api.add("GetConsoleIDs", [{"ID": key, "Name": str(key)} for key in (3, 4, 27, 28, 101, 102)])
+        self.api.add("GetGameList", [])
+        self.api.add("GetGameList", [dict(game_row(847), Hashes=["AA"])])
         self.api.add("GetGameList", [game_row(843, " ~HaCk ~ Game"), game_row(844, "[sUbSeT - Extra]"),
                                      {"ID": 845, "Title": "No set"}])
         self.api.add("GetGameList", [game_row(910), game_row(911, "Fresh event")])
-        self.api.add("GetGameList", [game_row(940)])
-        self.profile_responses([])
-        self.api.add("GetGameList", [game_row(910)])
-        self.api.add("GetGameInfoAndUserProgress", event_progress())
+        self.profile_responses([{"GameID": 911, "ConsoleID": 101, "NumAwarded": 2, "MaxPossible": 3}])
+        self.api.add("GetAchievementOfTheWeek", {"Achievement": {"Title": "Weekly challenge"},
+                                                 "Game": {"Title": "Weekly game"},
+                                                 "Console": {"Name": "Weekly console"},
+                                                 "StartAt": "2026-12-23 12:00:00",
+                                                 "Unlocks": [{"User": "FixtureOtherPlayer"}]})
+        first = len(self.api.calls)
         result = self.sync.combined(self.ctx)
+        calls = self.api.calls[first:]
+        self.assertEqual(len(calls), 9)
+        self.assertEqual([call[2] for call in calls[1:5]],
+                         [{"i": key, "f": 1, "h": 1} for key in (3, 4, 27, 101)])
+        self.assertEqual([call[0] for call in calls[5:]], [
+            "API_GetUserProfile.php", "API_GetUserCompletionProgress.php",
+            "API_GetUserAwards.php", "API_GetAchievementOfTheWeek.php",
+        ])
         self.assertEqual(result.new_events, 1)
-        self.assertEqual(self.api.calls[3][2], {"i": 27, "f": 1})
-        self.assertTrue(all(call[3] for call in self.api.calls))
+        self.assertEqual(result.rematched, 1)
+        self.assertEqual(self.app.roms.copy(self.account, unmatched.id).game_id, 847)
+        self.assertEqual(self.app.catalog.list_coverage(), {3, 4, 27, 28, 101})
         game = self.app.catalog.game(843)
         self.assertEqual(game.game_type, GameType.HACK)
         self.assertEqual(game.detail_sync, NOW)
         self.assertEqual(game.url, "https://retroachievements.org/game/843")
         self.assertEqual(self.app.catalog.achievements(843)[0].title, "Detail")
-        self.assertEqual([row.game.id for row in self.app.catalog.search(self.account)], [843])
+        self.assertEqual({row.game.id for row in self.app.catalog.search(self.account)}, {843, 847, 900})
         self.assertIn(("Profile", 3), [(report.phase, report.completed) for report in self.reports])
         notices = self.app.progress.notices(self.account, unread_only=True)
         self.assertEqual([(item.game_id, item.message) for item in notices], [(911, "Fresh event")])
-        self.assertIsNone(self.app.progress.completion(self.account, 911))
+        self.assertEqual(self.app.progress.completion(self.account, 911).unlocked, 2)
+        self.assertIsNone(self.app.progress.completion(self.account, 910))
+        weekly = self.app.progress.achievement_of_the_week()
+        self.assertEqual((weekly.achievement, weekly.game, weekly.console, weekly.starts_at),
+                         ("Weekly challenge", "Weekly game", "Weekly console", NOW))
+        with self.app.database.transaction() as db:
+            stored = db.execute("SELECT value FROM global_pref WHERE key='events.achievement_of_the_week'").fetchone()[0]
+        self.assertNotIn("FixtureOtherPlayer", stored)
         self.app.progress.mark_read(self.account, kind="event")
         self.api.add("GetGameList", [game_row(911, "Renamed")])
-        self.api.add("GetGameInfoAndUserProgress", event_progress())
+        self.api.add("GetAchievementOfTheWeek", {"Achievement": None, "Game": None, "Console": None, "StartAt": None})
         self.assertEqual(self.sync.events(self.ctx).new_events, 0)
+        self.assertIsNone(self.app.progress.achievement_of_the_week())
         self.assertFalse(self.app.progress.notices(self.account, unread_only=True))
 
+    def test_plan_net_3_missing_stale_and_empty_console_lists(self):
+        """PLAN-NET-3: offline failure keeps old catalog, empty success has a fetch time."""
+        self.app.catalog.save_games([Game(843, 27, "Legacy game", catalog_sync=NOW)])
+        self.api.add("GetGameList", RequestError("Offline"))
+        with self.assertRaisesRegex(RequestError, "Offline"):
+            self.sync.fetch_catalog(self.ctx, (27,), if_stale=True)
+        self.assertIsNone(self.app.catalog.console_list_fetched_at(27))
+        self.assertEqual(self.app.catalog.game(843).title, "Legacy game")
+        self.api.add("GetGameList", [])
+        self.assertEqual(self.sync.fetch_catalog(self.ctx, (28,), if_stale=True).consoles, 1)
+        self.assertEqual(self.app.catalog.list_coverage(), {27, 28})
+        self.assertEqual(self.sync.fetch_catalog(self.ctx, (28,), if_stale=True).consoles, 0)
+        self.rom("unmatched.rom", 28, "ff")
+        self.assertEqual(self.sync.console_hashes(self.ctx, automatic=True).consoles, 0)
+        self.now += timedelta(days=30)
+        self.api.add("GetGameList", [game_row(844)])
+        self.assertEqual(self.sync.fetch_catalog(self.ctx, (28, 28), if_stale=True).consoles, 1)
+        self.assertEqual(self.app.catalog.console_list_fetched_at(28), self.now)
+
     def test_sync_13_14_15_29_30_31_32_33_34_profile_pages_and_freshness(self):
+        """PLAN-NET-4: request 500 rows and advance by a short page's actual size."""
         self.app.catalog.save_games([Game(843, 27, "Local")])
         self.api.add("GetUserProfile", {"TotalPoints": 10, "TotalTruePoints": 44, "UserPic": "/avatar.png"})
         relevant = [
@@ -138,7 +184,7 @@ class SyncTest(FoundationTest):
         self.assertEqual((profile.points, profile.hardcore_points, profile.true_points), (10, 10, 44))
         self.assertEqual((profile.games_beaten, profile.games_mastered, profile.average), (3, 1, 70.0))
         self.assertEqual(profile.avatar, "https://i.retroachievements.org/avatar.png")
-        self.assertEqual(self.api.calls[2][2], {"u": "MapleArc", "c": 100, "o": 100})
+        self.assertEqual(self.api.calls[2][2], {"u": "MapleArc", "c": 500, "o": 100})
         self.assertEqual(self.app.progress.completion(self.account, 843).percentage, 50)
         self.assertIsNone(self.app.progress.completion(self.account, 851))
         self.assertEqual([award.event for award in self.app.progress.awards(self.account)], [True, False, True])
@@ -238,26 +284,39 @@ class SyncTest(FoundationTest):
             self.sync.console_hashes(self.ctx)
         self.assertEqual(self.app.roms.copies(self.account, game_id=805)[0].digest, "aa")
 
-    def test_sync_35_36_38_event_progress_continues_and_orders(self):
-        self.api.add("GetGameList", [game_row(910, "B"), game_row(911, "A"), game_row(912, "C")])
-        self.api.add("GetGameInfoAndUserProgress", event_progress(2, 3))
-        self.api.add("GetGameInfoAndUserProgress", event_progress(4, 5))
-        self.api.add("GetGameInfoAndUserProgress", RequestError("Unavailable"))
+    def test_plan_net_4_event_progress_orders_hides_legacy_zero_and_opens_on_demand(self):
+        """PLAN-NET-4, SYNC-36: participation comes from profile or an opened event."""
+        self.api.add("GetGameList", [game_row(910, "B"), game_row(911, "A"), game_row(912, "C"),
+                                     game_row(913, "D")])
+        self.api.add("GetAchievementOfTheWeek", RequestError("Unavailable"))
         result = self.sync.events(self.ctx)
         self.assertEqual(result.failures, 1)
+        self.assertIn("Achievement of the Week", result.notice)
+        self.app.progress.save_completions(self.account, (Completion.from_counts(912, 0, 5),
+                                                         Completion.from_counts(913, 4, 5)))
+        self.assertIsNone(next(row.completion for row in self.app.catalog.events(self.account) if row.game.id == 912))
+        self.profile_responses([{"GameID": 910, "ConsoleID": 101, "NumAwarded": 2, "MaxPossible": 3},
+                                {"GameID": 911, "ConsoleID": 101, "NumAwarded": 4, "MaxPossible": 5}])
+        self.sync.profile(self.ctx)
         events = self.app.catalog.events(self.account)
-        self.assertEqual([row.game.id for row in events], [911, 910, 912])
+        self.assertEqual([row.game.id for row in events], [911, 910, 912, 913])
         self.assertIsNone(events[2].completion)
-        self.api.add("GetGameList", [game_row(910), game_row(912)])
-        self.api.add("GetGameInfoAndUserProgress", RequestError("Unavailable"))
-        self.api.add("GetGameInfoAndUserProgress", {})
-        self.sync.events(self.ctx)
-        self.assertEqual(self.app.progress.completion(self.account, 910).unlocked, 2)
-        self.assertEqual(self.app.progress.completion(self.account, 912).percentage, 0)
+        self.assertIsNone(events[3].completion)
+        self.api.add("GetGameInfoAndUserProgress", RequestError("Offline"))
+        with self.assertRaises(RequestError):
+            self.sync.game_detail(self.account, 912, self.ctx.token)
+        self.assertIsNone(self.app.progress.completion(self.account, 912))
+        self.api.add("GetGameInfoAndUserProgress", {"ID": 912, **event_progress(0, 5)})
+        detail = self.sync.game_detail(self.account, 912, self.ctx.token)
+        self.assertEqual((detail.completion.unlocked, detail.completion.total), (0, 5))
+        self.assertIsNone(self.app.catalog.events(self.account)[2].completion)
+        self.api.add("GetGameInfoAndUserProgress", {"ID": 912, **event_progress(3, 5)})
+        self.sync.game_detail(self.account, 912, self.ctx.token, force=True)
+        self.assertEqual([row.game.id for row in self.app.catalog.events(self.account)], [911, 910, 912, 913])
 
     def test_sync_37_38_interrupted_catalog_event_remains_eligible(self):
         self.api.add("GetGameList", [game_row(910)])
-        self.api.add("GetGameInfoAndUserProgress", {})
+        self.api.add("GetAchievementOfTheWeek", {})
         self.sync.events(self.ctx)
         self.api.add("GetConsoleIDs", [{"ID": 101, "Name": "Events"}])
         self.api.add("GetGameList", [game_row(910), game_row(911)])
@@ -267,11 +326,107 @@ class SyncTest(FoundationTest):
         self.assertFalse(self.app.progress.notices(self.account))
         other = self.add_account("Other")
         self.api.add("GetGameList", [game_row(910), game_row(911)])
-        self.api.add("GetGameInfoAndUserProgress", {})
-        self.api.add("GetGameInfoAndUserProgress", {})
+        self.api.add("GetAchievementOfTheWeek", {})
         self.assertEqual(self.sync.events(JobContext(other, Cancellation(), self.reports.append)).new_events, 1)
         self.assertFalse(self.app.progress.notices(self.account))
         self.assertEqual([notice.game_id for notice in self.app.progress.notices(other)], [911])
+
+    def test_plan_net_2_rate_limit_stops_catalog_loops_with_partial_data(self):
+        """PLAN-NET-2/3: scoped, full and matching runs stop on the first deferred console."""
+        for mode in ("combined", "full", "matching"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.rom("first.rom", 27, "aa")
+                self.rom("second.rom", 28, "bb")
+                self.rom("third.rom", 29, "cc")
+                if mode == "combined":
+                    self.api.add("GetConsoleIDs", [{"ID": key, "Name": str(key)} for key in (27, 28, 29, 101)])
+                self.api.add("GetGameList", [dict(game_row(805), Hashes=["AA"])])
+                self.api.add("GetGameList", RateLimitError("Rate limited. Try again at 12:10.", 600))
+                with self.assertRaisesRegex(RateLimitError, "12:10"):
+                    if mode == "full":
+                        self.sync.fetch_catalog(self.ctx, (27, 28, 29))
+                    elif mode == "combined":
+                        self.sync.combined(self.ctx)
+                    else:
+                        self.sync.console_hashes(self.ctx)
+                self.assertEqual([call[2]["i"] for call in self.api.calls if call[0] == "API_GetGameList.php"], [27, 28])
+                self.assertEqual(self.app.catalog.list_coverage(), {27})
+                self.assertEqual(self.app.roms.copies(self.account, game_id=805)[0].digest, "aa")
+                self.assertIsNone(self.app.progress.profile(self.account))
+
+    def test_plan_net_2_rate_limit_stops_each_metadata_backfill(self):
+        """PLAN-NET-2: hash, expanded hash and median loops leave later games untouched."""
+        for mode in ("hashes", "expanded", "medians"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.app.catalog.save_games([Game(805, 27, "A"), Game(806, 27, "B"), Game(807, 27, "C")])
+                if mode == "expanded":
+                    for game_id in (805, 806):
+                        self.api.add("GetGameExtended", {"ID": game_id, "ConsoleID": 27, "Title": "Game",
+                                                        "Achievements": {"1": {"Title": "Achievement"}}})
+                        if game_id == 805:
+                            self.api.add("GetGameProgression", {"MedianTimeToBeatHardcore": 15})
+                            self.api.add("GetGameHashes", {"Results": [{"MD5": "AA"}]})
+                elif mode == "medians":
+                    self.api.add("GetGameProgression", {"MedianTimeToBeatHardcore": 15})
+                else:
+                    self.api.add("GetGameHashes", {"Results": [{"MD5": "AA"}]})
+                endpoint = "GetGameHashes" if mode == "hashes" else "GetGameProgression"
+                self.api.add(endpoint, RateLimitError("Rate limited", 86400))
+                with self.assertRaises(RateLimitError):
+                    if mode == "medians":
+                        self.sync.medians(self.ctx)
+                    else:
+                        self.sync.hashes(self.ctx, expanded=mode == "expanded")
+                self.assertEqual(self.api.calls[-1][2]["i"], 806)
+                self.assertNotIn(807, [call[2]["i"] for call in self.api.calls])
+                if mode == "medians":
+                    self.assertEqual(self.app.catalog.game(805).median_seconds, 15)
+                else:
+                    self.assertEqual(self.app.catalog.hashes(805), ("aa",))
+
+    def test_plan_net_2_completion_page_deferral_keeps_previous_profile(self):
+        """PLAN-NET-2/4: a deferred page leaves the complete profile snapshot intact."""
+        self.profile_responses([])
+        self.sync.profile(self.ctx)
+        self.now += timedelta(hours=7)
+        self.api.add("GetUserProfile", {"TotalPoints": 500})
+        self.api.add("GetUserCompletionProgress", {"Total": 4, "Results": [{"GameID": 1}, {"GameID": 2}]})
+        self.api.add("GetUserCompletionProgress", RateLimitError("Rate limited", 600))
+        with self.assertRaises(RateLimitError):
+            self.sync.profile(self.ctx)
+        self.assertEqual([call[2]["o"] for call in self.api.calls[-2:]], [0, 2])
+        self.assertEqual(self.app.progress.profile(self.account).points, 123)
+        self.assertEqual(self.app.progress.profile(self.account).synced_at, NOW)
+
+    def test_plan_net_4_optional_weekly_deferral_after_account_switch(self):
+        """PLAN-NET-2/4, SYNC-42: optional weekly failure preserves the initiating account's work."""
+        self.app.accounts.activate(self.account)
+        self.api.add("GetGameList", [game_row(910)])
+        self.api.add("GetAchievementOfTheWeek", {})
+        self.sync.events(self.ctx)
+        other = self.add_account("Other")
+        self.api.add("GetConsoleIDs", [{"ID": 101, "Name": "Events"}])
+        self.api.add("GetGameList", [game_row(910), game_row(911)])
+
+        def switch_account():
+            self.app.accounts.activate(other)
+            return {"TotalPoints": 71}
+
+        self.api.add("GetUserProfile", switch_account)
+        self.api.add("GetUserCompletionProgress", [{"GameID": 911, "ConsoleID": 101,
+                                                    "NumAwarded": 1, "MaxPossible": 5}])
+        self.api.add("GetUserAwards", {"VisibleUserAwards": []})
+        self.api.add("GetAchievementOfTheWeek", RateLimitError("Try again at 12:10.", 600))
+        result = self.sync.combined(self.ctx)
+        self.assertEqual(result.notice, "Try again at 12:10.")
+        self.assertEqual(result.new_events, 1)
+        self.assertTrue(all(call[1] == "MapleArc" for call in self.api.calls))
+        self.assertEqual(self.app.progress.profile(self.account).points, 71)
+        self.assertEqual(self.app.progress.completion(self.account, 911).unlocked, 1)
+        self.assertIsNone(self.app.progress.completion(other, 911))
+        self.assertFalse(self.app.progress.notices(other))
 
     def test_sync_39_40_41_same_coordinator_and_resume_after_cancel(self):
         self.app.catalog.save_games([Game(843, 27, "A"), Game(844, 27, "B")])
@@ -304,13 +459,13 @@ class SyncTest(FoundationTest):
         self.assertIn(JobState.SUCCEEDED, [update.state for update in jobs.updates()])
 
     def test_sync_42_account_deleted_during_event_lookup(self):
+        """PLAN-NET-4, SYNC-42: removal during event discovery drops account-specific work."""
         other = self.add_account("Other")
-        self.api.add("GetGameList", [game_row(910), game_row(911)])
         def remove():
             self.app.accounts.remove(self.account)
             self.app.accounts.activate(other)
-            return event_progress(2, 3)
-        self.api.add("GetGameInfoAndUserProgress", remove)
+            return [game_row(910), game_row(911)]
+        self.api.add("GetGameList", remove)
         with self.assertRaises(NotFoundError):
             self.sync.events(self.ctx)
         self.assertIsNone(self.app.progress.completion(other, 910))
@@ -376,6 +531,7 @@ class SyncTest(FoundationTest):
                 self.assertEqual((published[0].earned, published[0].total), expected)
 
     def test_sync_46_summary_failure_keeps_failed_user_and_rate_limit_stops(self):
+        """PLAN-NET-2, SYNC-46: retain cards and stop before looking up the next followed user."""
         self.api.add("GetUsersIFollow", {"Results": [{"User": "FernArc"}]})
         self.api.add("GetUserSummary", {})
         self.api.add("GetUserSummary", {})
@@ -383,11 +539,13 @@ class SyncTest(FoundationTest):
         self.api.add("GetUsersIFollow", {"Results": [{"User": "FernArc"}, {"User": "Third"}]})
         self.api.add("GetUserSummary", RequestError("Summary unavailable"))
         self.api.add("GetUserSummary", presence())
-        self.api.add("GetGameInfoAndUserProgress", RateLimitError("Rate limited"))
+        self.api.add("GetGameInfoAndUserProgress", RateLimitError("Rate limited", 86400))
         partial = self.sync.activity(self.account, self.ctx.token, previous=first)
         self.assertTrue(partial.partial)
         self.assertEqual({card.username for card in partial.cards}, {"MapleArc", "FernArc"})
         self.assertIn("Rate limited", partial.error)
+        self.assertTrue(partial.rate_limited)
+        self.assertEqual(partial.retry_seconds, 86400)
 
     def test_sync_47_48_49_local_selection_and_missing_set(self):
         local = SimpleNamespace(account_id=self.account, game_id=810, title="Local",

@@ -17,6 +17,7 @@ from trophytracker.domain import EmulatorConfig
 from trophytracker.foundation import open_foundation
 from trophytracker.jobs import JobProgress
 from trophytracker.paths import AppPaths
+from trophytracker.sync import SyncSummary
 from trophytracker.ui_shell import (
     Button, FlowLayout, MetricCard, ModeProgress, Page, Services, apply_theme, create_settings,
 )
@@ -93,7 +94,8 @@ class ShellTests(unittest.TestCase):
         self.accounts.activate(self.alice.id)
         self.home, self.library, self.lists = TestPage(), TestPage(), TestPage()
         launch = SimpleNamespace()
-        sync = SimpleNamespace(profile=lambda ctx: ctx.account_id)
+        sync = SimpleNamespace(profile=lambda ctx: ctx.account_id,
+                               fetch_catalog=lambda ctx, console_ids, if_stale: SyncSummary())
         self.services = Services(self.foundation, None, sync, None, launch, None)
         self.ui_thread = get_ident()
         self.window = self.make_window()

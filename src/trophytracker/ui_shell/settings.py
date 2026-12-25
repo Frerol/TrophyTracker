@@ -175,6 +175,9 @@ class Settings(Page):
         self.sync_status = label("")
         self.sync_status.setWordWrap(True)
         layout.addWidget(self.sync_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.cancel_profile = Button("Cancel sync", compact=True)
+        self.cancel_profile.hide()
+        layout.addWidget(self.cancel_profile, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.sync_status)
         return panel
 
@@ -413,9 +416,12 @@ class Settings(Page):
         else:
             self._profile_job = handle.id
             self.sync_button.setEnabled(False)
+            self.cancel_profile.clicked.connect(handle.cancel)
+            self.cancel_profile.show()
             self.sync_status.setText("Syncing profile…")
 
     def job_changed(self, snapshot: JobSnapshot) -> None:
+        self.systems.job_changed(snapshot)
         if snapshot.id != self._profile_job:
             return
         if snapshot.state is JobState.RUNNING:
@@ -423,12 +429,16 @@ class Settings(Page):
                 progress = snapshot.progress
                 count = f" {progress.completed}/{progress.total}" if progress.total is not None else ""
                 self.sync_status.setText(f"Syncing profile · {progress.phase}{count}")
+                if progress.detail:
+                    self.sync_status.setText(progress.detail)
         else:
             self._profile_job = None
+            self.cancel_profile.hide()
+            self.cancel_profile.clicked.disconnect()
             self.sync_button.setEnabled(True)
             self.sync_status.setText({
                 JobState.SUCCEEDED: "Profile synchronized.",
-                JobState.FAILED: "Profile sync failed. Try again.",
+                JobState.FAILED: snapshot.error or "Profile sync failed. Try again.",
                 JobState.CANCELLED: "Profile sync cancelled. Completed work was kept.",
             }[snapshot.state])
 

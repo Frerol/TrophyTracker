@@ -1,7 +1,7 @@
 """Systems through the Settings and Library entry points."""
 from pathlib import Path
 from threading import Event, get_ident
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
@@ -9,13 +9,17 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QFileDialog, QLabel, QMessageBox
 
 from trophytracker.domain import EmulatorConfig, Fingerprint
+from trophytracker.errors import RequestError
+from trophytracker.jobs import Cancellation, JobProgress
 from trophytracker.launch.discovery import emudeck_rom_folder
 from trophytracker.systems import save_system
+from trophytracker.sync import SyncSummary, WebApi
 from trophytracker.ui_library import create_library
 from trophytracker.ui_shell import Button, Page, create_settings
 from trophytracker.ui_shell.window import MainWindow, WindowState
 
 from tests.support import NOW
+from tests.sync.test_api import Response
 from tests.ui_library.support import LibraryGuiCase, pump
 
 
@@ -153,6 +157,93 @@ class SystemsGuiTests(LibraryGuiCase):
         self.assertEqual(editor.emulator.executable.text(), str(executable))
         self.assertEqual(self.foundation.roms.folders(self.alice.id), (occupied,))
         self.assertIsNone(self.foundation.emulators.get(3))
+
+    def test_offline_catalog_fetch_keeps_saved_system_and_offers_retry(self) -> None:
+        """PLAN-NET-3: system save publishes before catalog fetching and survives offline failure."""
+        self.show_systems()
+        started, release = Event(), Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def catalog(ctx, consoles, if_stale):
+            calls.append((ctx.account_id, consoles, if_stale))
+            started.set()
+            if if_stale:
+                release.wait(2)
+                raise RequestError("Offline")
+            self.foundation.catalog.save_console_list(3, (), NOW)
+            return SyncSummary(consoles=1)
+
+        self.sync.catalog_hook = catalog
+        editor = self.open_add(3)
+        editor.emulator.executable.setText(str(self.root / "retroarch"))
+        editor.save.click()
+        self.poll(started.is_set)
+        self.assertIsNone(self.systems._editor)
+        self.assertIn("Saved Super Nintendo", self.systems.status.text())
+        self.assertEqual(self.foundation.emulators.get(3).executable, self.root / "retroarch")
+        release.set()
+        self.poll(lambda: self.systems.catalog_status.text() == "Offline")
+        self.poll(lambda: any(button.text() == "Fetch Game List" for button in self.systems.findChildren(Button)))
+        retry = next(button for button in self.systems.findChildren(Button) if button.text() == "Fetch Game List")
+        retry.click()
+        self.poll(lambda: self.systems.catalog_status.text() == "Game list and ROM hashes fetched.")
+        self.assertEqual(calls, [(self.alice.id, (3,), True), (self.alice.id, (3,), False)])
+        self.assertIn(3, self.foundation.catalog.list_coverage())
+
+    def test_close_window_during_rate_limit_wait(self) -> None:
+        """PLAN-NET-2, GUI-WIN-4: closing during the visible wait cancels it without retrying."""
+        self.show_systems()
+        transport = Mock()
+        transport.get.return_value = Response(429, hint="30")
+        api = WebApi(lambda: transport, monotonic=lambda: 0, clock=lambda: NOW)
+        waiting = Event()
+        normal_wait = Cancellation.wait
+
+        def wait(token, seconds):
+            self.assertEqual(seconds, 30)
+            waiting.set()
+            normal_wait(token, seconds)
+
+        def work(ctx):
+            ctx.report(JobProgress("Catalog", 0, 1))
+            api.get("API_GetGameList.php", self.accounts.credentials(ctx.account_id), {"i": 3},
+                    ctx.token, bulk=True)
+            return SyncSummary()
+
+        self.sync.catalog_hook = lambda ctx, consoles, if_stale: work(ctx)
+        with patch.object(Cancellation, "wait", wait):
+            self.systems._fetch_catalog(3, if_stale=False)
+            self.poll(waiting.is_set)
+            self.poll(lambda: "Waiting for RetroAchievements" in self.systems.catalog_status.text())
+            self.window.close()
+            self.assertFalse(self.window.isEnabled())
+            self.poll(lambda: not self.window.isVisible())
+        self.assertEqual(transport.get.call_count, 1)
+        self.assertTrue(self.foundation.jobs.wait_idle(0))
+
+    def test_system_fetch_waits_for_job_slot_after_save(self) -> None:
+        """PLAN-NET-3 and SYNC-39: saving while busy defers the automatic game-list fetch."""
+        self.show_systems()
+        started, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def busy(ctx):
+            started.set()
+            release.wait(2)
+
+        self.window.coordinate("Other job", busy, lambda result: None, self.fail, display=self.window.display())
+        self.poll(started.is_set)
+        self.sync.catalog_hook = Mock(return_value=SyncSummary(consoles=1))
+        editor = self.open_add(3)
+        editor.emulator.executable.setText(str(self.root / "retroarch"))
+        editor.save.click()
+        self.poll(lambda: "after Other job finishes" in self.systems.catalog_status.text())
+        self.assertEqual(self.foundation.emulators.get(3).executable, self.root / "retroarch")
+        self.sync.catalog_hook.assert_not_called()
+        release.set()
+        self.poll(lambda: self.systems.catalog_status.text() == "Game list and ROM hashes fetched.")
+        self.assertEqual(self.sync.catalog_hook.call_args.args[1:], ((3,), True))
 
     def test_account_change_during_save_drops_result_and_cancels_transaction(self) -> None:
         """PLAN-SYS-3, PLAN-SYS-4: a pending save cannot publish into another account."""

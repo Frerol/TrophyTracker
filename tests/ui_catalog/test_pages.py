@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget, QMessageBox, QSpinBox
 
-from tests.support import FoundationTest
+from tests.support import FoundationTest, NOW
 from trophytracker.artwork import ArtworkImage
 from trophytracker.domain import Completion, Console, Fingerprint, Game, GameType
 from trophytracker.errors import BusyError, StorageError, TrackerError
@@ -68,9 +68,14 @@ class FakeArtwork:
 class FakeSync:
     def __init__(self) -> None:
         self.expanded = []
+        self.catalog = []
 
     def combined(self, ctx):
         return SyncSummary(new_events=1)
+
+    def fetch_catalog(self, ctx, console_ids):
+        self.catalog.append(console_ids)
+        return SyncSummary(consoles=len(console_ids))
 
     def medians(self, ctx):
         return SyncSummary(values=3)
@@ -131,7 +136,7 @@ class CatalogPagesTest(FoundationTest):
         self.app.lists.add(self.alice.id, blocked.id, 4)
         self.app.progress.save_completions(self.alice.id, (Completion(5, 50, "beaten-hardcore"), Completion(6, 100)))
         page = self.explorer()
-        self.assertEqual("9 of 12 games", page.count.text())
+        self.assertEqual("9 of 12 games in local catalog · Coverage unknown", page.count.text())
         self.assertFalse(set(self.ids(page)) & {4, 5, 6})
         page.median.click()
         dialog = QApplication.activePopupWidget()
@@ -140,7 +145,7 @@ class CatalogPagesTest(FoundationTest):
         next(button for button in dialog.findChildren(type(page.median)) if button.text() == "Apply").click()
         self.shell.drain()
         self.assertEqual([1], self.ids(page))
-        self.assertEqual("1 of 12 games", page.count.text())
+        self.assertEqual("1 of 12 games in local catalog · Coverage unknown", page.count.text())
         self.assertEqual("25m", page.table.rows.index(0, 3).data())
         page.set_display(Display(None, 2))
         self.assertEqual([], self.ids(page))
@@ -207,7 +212,7 @@ class CatalogPagesTest(FoundationTest):
         self.shell.drain()
         old[1](stale)
         self.assertEqual([2], self.ids(page))
-        self.assertEqual("1 of 12 games", page.count.text())
+        self.assertEqual("1 of 12 games in local catalog · Coverage unknown", page.count.text())
         page.refresh()
         request = self.shell.queue.pop()
         request[2](StorageError("Test failure"))
@@ -263,21 +268,47 @@ class CatalogPagesTest(FoundationTest):
         page._sync_buttons[0].click()
         self.assertTrue(page.progress.isVisible())
         self.assertTrue(all(not button.isEnabled() for button in page._sync_buttons))
-        page.job_changed(JobSnapshot(1, "Sync Everything", self.alice.id, JobState.RUNNING,
+        page.job_changed(JobSnapshot(1, page._sync_buttons[0].text(), self.alice.id, JobState.RUNNING,
                                      JobProgress("Profile", 25, 100)))
         self.assertIn("Profile 25/100 (25% phase)", page.progress.format())
         high = page.progress.value()
-        page.job_changed(JobSnapshot(1, "Sync Everything", self.alice.id, JobState.RUNNING,
+        page.job_changed(JobSnapshot(1, page._sync_buttons[0].text(), self.alice.id, JobState.RUNNING,
                                      JobProgress("Profile", 1, 100)))
         self.assertEqual(high, page.progress.value())
         with patch.object(JobHandle, "cancel") as cancel:
             page.cancel.click()
         cancel.assert_called_once()
-        page.job_changed(JobSnapshot(1, "Sync Everything", self.alice.id, JobState.SUCCEEDED))
+        page.job_changed(JobSnapshot(1, page._sync_buttons[0].text(), self.alice.id, JobState.SUCCEEDED))
         self.assertEqual(100, page.progress.value())
         self.assertTrue(page.progress.isHidden())
         self.assertTrue(all(button.isEnabled() for button in page._sync_buttons))
         self.assertIn("events", self.shell.changes[-1])
+
+    def test_missing_console_offer_partial_count_and_explicit_full_request_count(self) -> None:
+        """PLAN-NET-3: partial results identify missing lists and full fetch confirms its size."""
+        self.app.catalog.save_registry((Console(1, "SNES"), Console(2, "NES"), Console(101, "Events")))
+        self.app.catalog.save_console_list(1, (), NOW)
+        page = self.explorer()
+        self.assertIn("Partial catalog", page.count.text())
+        page._set_consoles((2,))
+        self.shell.drain()
+        self.assertIn("Game lists not fetched for NES", page.count.text())
+        self.assertTrue(page._fetch_missing.isVisible())
+        page._fetch_missing.click()
+        name, work, _, _, _, _ = self.shell.coordinated
+        self.assertEqual(work(JobContext(self.alice.id, Cancellation(), lambda _: None)).consoles, 1)
+        self.assertEqual(self.sync.catalog, [(2,)])
+        page.job_changed(JobSnapshot(1, name, self.alice.id, JobState.SUCCEEDED))
+
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as question:
+            page._all_consoles.click()
+        self.assertIn("3 Web API requests", question.call_args.args[2])
+        self.assertEqual(self.sync.catalog, [(2,)])
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            page._all_consoles.click()
+        _, work, _, _, _, _ = self.shell.coordinated
+        self.assertEqual(work(JobContext(self.alice.id, Cancellation(), lambda _: None)).consoles, 3)
+        self.assertEqual(self.sync.catalog[-1], (1, 2, 101))
 
     def test_hash_modes_and_median_summary(self) -> None:
         """GUI-EXP-8 errata and GUI-DLG-2: default No, optional expanded and summaries."""

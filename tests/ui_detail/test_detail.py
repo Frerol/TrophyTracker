@@ -343,6 +343,23 @@ class DetailWindowTests(DetailFixture):
         self.assertEqual(summary_text(None, None, 100, 500), "Achievements unavailable · 100/500 points")
         self.assertEqual(summary_text(None, None, None, None), "Progress not loaded yet")
 
+    def test_event_opening_loads_counts_and_keeps_unknown_progress_when_offline(self) -> None:
+        """PLAN-NET-4: a cold event's counts stay unknown until its on-demand lookup succeeds."""
+        self.app.catalog.save_consoles((Console(101, "Events"),))
+        self.app.catalog.save_games((Game(91, 101, "Community Event"),))
+        self.api.error = RequestError("Offline")
+        self.window.open_game(GameRoute(91))
+        page = self.window._active_page()
+        self.wait(lambda: "Offline" in page.status.text())
+        self.assertEqual(page.metrics.text(), "Event progress unknown")
+        self.assertEqual(self.api.calls[-1][2], {"u": "Alice", "g": 91})
+        self.api.error = None
+        self.api.data = {"ID": 91, "NumAwardedToUser": 0, "NumAchievements": 12}
+        page.refresh_button.click()
+        self.wait(lambda: "0/12 achievements" in page.metrics.text())
+        self.assertEqual(page.empty.text(), "Achievement list unavailable.")
+        self.assertEqual(len(self.api.calls), 2)
+
     def test_game_cover_uses_library_request_and_console_placeholder(self) -> None:
         """PLAN-GAME-2, LIB-30."""
         path = self.rom()

@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from ..console_names import ensure_console
-from ..domain import Award, Completion, Console, Credentials, Game, GameDetail, MetadataKind, ProfileStats
-from ..errors import Cancelled, RequestError, ValidationError
+from ..domain import (AchievementOfTheWeek, Award, Completion, Console, Credentials, Game, GameDetail,
+                      MetadataKind, ProfileStats)
+from ..errors import Cancelled, NotFoundError, RateLimitError, RequestError, ValidationError
 from ..foundation import Foundation
 from ..jobs import Cancellation, JobContext, JobProgress
 from .api import WebApi, utc_now
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from ..launch import LocalSession
 
 _EVENTS = 101
+_LIST_FRESHNESS = timedelta(days=30)
 _BEATEN = {"beaten-softcore", "beaten-hardcore", "completed", "mastered"}
 _REGULAR_AWARDS = {"Game Beaten", "Mastery/Completion"}
 
@@ -66,42 +67,92 @@ class Sync:
         ctx.token.check()
         self._foundation.accounts.get(account_id)
 
-    def _game_list(self, console_id: int, credentials: Credentials, token: Cancellation,
-                   *, hashes: bool = False) -> tuple[Row, ...]:
-        params = {"i": console_id, "f": 1}
-        if hashes:
-            params["h"] = 1
-        return rows(self._api.get("API_GetGameList.php", credentials, params, token, bulk=True),
-                    "Console game lookup")
-
-    def combined(self, ctx: JobContext) -> SyncSummary:
-        account_id = _account_id(ctx)
-        credentials = self._foundation.accounts.credentials(account_id)
-        catalog = self._foundation.catalog
-        ctx.report(JobProgress("Catalog"))
+    def _registry(self, ctx: JobContext, credentials: Credentials) -> tuple[int, ...]:
+        ctx.report(JobProgress("Console registry"))
         consoles = tuple(Console(_id(row), string(row.get("Name")) or "")
                          for row in rows(self._api.get("API_GetConsoleIDs.php", credentials, {},
                                                       ctx.token, bulk=True), "Console registry"))
         ctx.token.check()
-        catalog.save_consoles(consoles)
-        names = {item.id: item.name for item in catalog.consoles()}
-        event_ids: set[int] = set()
-        total_games = 0
-        ctx.report(JobProgress("Catalog", 0, len(consoles)))
-        for index, console in enumerate(consoles, 1):
-            self._owner(ctx, account_id)
-            game_rows = self._game_list(console.id, credentials, ctx.token)
-            now = self._clock()
-            games = tuple(_basic_game(row, console.id, now) for row in game_rows)
+        self._foundation.catalog.save_registry(consoles)
+        return tuple(dict.fromkeys(console.id for console in consoles))
+
+    def refresh_registry(self, ctx: JobContext) -> tuple[int, ...]:
+        credentials = self._foundation.accounts.credentials(_account_id(ctx))
+        return self._registry(ctx, credentials)
+
+    def _fetch_console(self, ctx: JobContext, credentials: Credentials, console_id: int) -> tuple[int, int]:
+        self._owner(ctx, credentials.account.id)
+        response = rows(self._api.get("API_GetGameList.php", credentials,
+                                     {"i": console_id, "f": 1, "h": 1}, ctx.token, bulk=True),
+                        "Console game lookup")
+        now = self._clock()
+        entries = tuple((_basic_game(row, console_id, now), digest_list(row.get("Hashes"), "Console hash lookup"))
+                        for row in response)
+        self._owner(ctx, credentials.account.id)
+        self._foundation.catalog.save_console_list(console_id, entries, now)
+        return len(entries), sum(bool(hashes) for _, hashes in entries)
+
+    def _fetch_consoles(self, ctx: JobContext, credentials: Credentials, queue: tuple[int, ...],
+                        *, for_matching: bool = False) -> SyncSummary:
+        account_id = credentials.account.id
+        catalog = self._foundation.catalog
+        completed = games = values = failures = 0
+        phase = "Console hashes" if for_matching else "Catalog"
+        ctx.report(JobProgress(phase, 0, len(queue)))
+        try:
+            for console_id in queue:
+                self._owner(ctx, account_id)
+                if for_matching:
+                    self._attempted_consoles.add(console_id)
+                try:
+                    game_count, hash_count = self._fetch_console(ctx, credentials, console_id)
+                except RateLimitError:
+                    raise
+                except RequestError:
+                    if not for_matching:
+                        raise
+                    failures += 1
+                    break
+                completed += 1
+                games += game_count
+                values += hash_count
+                ctx.report(JobProgress(phase, completed, len(queue), catalog.console_name(console_id)))
             ctx.token.check()
-            catalog.save_games(games)
-            total_games += len(games)
-            if console.id == _EVENTS:
-                event_ids.update(game.id for game in games)
-            ctx.report(JobProgress("Catalog", index, len(consoles), names[console.id]))
+        except (Cancelled, RequestError):
+            if completed:
+                self._rematch_saved(account_id)
+            raise
+        result = SyncSummary(consoles=completed, games=games, values=values, failures=failures)
+        return self._rematch_result(ctx, account_id, result) if completed or for_matching else result
+
+    def _lists_due(self, queue: tuple[int, ...]) -> tuple[int, ...]:
+        catalog = self._foundation.catalog
+        now = self._clock()
+        return tuple(console_id for console_id in queue
+                     if (checked := catalog.console_list_fetched_at(console_id)) is None
+                     or not timedelta(0) <= now - checked < _LIST_FRESHNESS)
+
+    def fetch_catalog(self, ctx: JobContext, console_ids: tuple[int, ...], *,
+                      if_stale: bool = False) -> SyncSummary:
+        account_id = _account_id(ctx)
+        queue = tuple(dict.fromkeys(console_ids))
+        if if_stale:
+            queue = self._lists_due(queue)
+        if not queue:
+            return SyncSummary()
+        return self._fetch_consoles(ctx, self._foundation.accounts.credentials(account_id), queue)
+
+    def combined(self, ctx: JobContext) -> SyncSummary:
+        account_id = _account_id(ctx)
+        credentials = self._foundation.accounts.credentials(account_id)
+        self._registry(ctx, credentials)
+        systems = self._foundation.catalog.system_console_ids(account_id)
+        # The event list must be local before profile results can be saved for new events.
+        queue = tuple(console for console in systems if console != _EVENTS) + (_EVENTS,)
+        catalog = self._fetch_consoles(ctx, credentials, queue)
         self.profile(ctx)
-        result = self._events(ctx, credentials, event_ids)
-        return replace(result, consoles=len(consoles), games=total_games)
+        events = self._finish_events(ctx, credentials)
+        return replace(catalog, new_events=events.new_events, failures=events.failures, notice=events.notice)
 
     def _completion_rows(self, credentials: Credentials, ctx: JobContext) -> Iterator[Row]:
         offset = 0
@@ -109,7 +160,7 @@ class Sync:
         while True:
             self._owner(ctx, account_id)
             response = self._api.get("API_GetUserCompletionProgress.php", credentials,
-                                     {"u": credentials.account.username, "c": 100, "o": offset},
+                                     {"u": credentials.account.username, "c": 500, "o": offset},
                                      ctx.token, bulk=True)
             if isinstance(response, list):
                 yield from rows(response, "Completion progress")
@@ -180,54 +231,50 @@ class Sync:
         credentials = self._foundation.accounts.credentials(account_id)
         response = self._api.get("API_GetGameInfoAndUserProgress.php", credentials,
                                  {"u": credentials.account.username, "g": game_id}, token)
-        detail = decode_detail(response, game_id, self._clock(), token)
+        game = self._foundation.catalog.game(game_id)
+        event = game is not None and game.console_id == _EVENTS
+        detail = decode_detail(response, game_id, self._clock(), token, event=event)
         token.check()
         progress.save_game_detail(account_id, game_id, detail)
+        if event and detail.completion is None:
+            prior = cached.completion if cached else progress.completion(account_id, game_id)
+            if prior is not None and (cached is not None or prior.unlocked):
+                detail = replace(detail, completion=prior)
         return detail
 
     def events(self, ctx: JobContext) -> SyncSummary:
-        account_id = _account_id(ctx)
-        return self._events(ctx, self._foundation.accounts.credentials(account_id), set())
+        credentials = self._foundation.accounts.credentials(_account_id(ctx))
+        catalog = self._fetch_consoles(ctx, credentials, (_EVENTS,))
+        result = self._finish_events(ctx, credentials)
+        return replace(catalog, new_events=result.new_events, failures=result.failures, notice=result.notice)
 
-    def _events(self, ctx: JobContext, credentials: Credentials, catalog_ids: set[int]) -> SyncSummary:
+    def _finish_events(self, ctx: JobContext, credentials: Credentials) -> SyncSummary:
         account_id = credentials.account.id
-        catalog = self._foundation.catalog
+        self._owner(ctx, account_id)
+        ctx.report(JobProgress("Events", 0, 1))
         progress = self._foundation.progress
-        self._owner(ctx, account_id)
-        ctx.report(JobProgress("Events"))
-        event_rows = self._game_list(_EVENTS, credentials, ctx.token)
-        now = self._clock()
-        games = tuple(_basic_game(row, _EVENTS, now) for row in event_rows)
-        self._owner(ctx, account_id)
-        with self._foundation.database.transaction(write=True):
-            if not any(console.id == _EVENTS for console in catalog.consoles()):
-                catalog.save_consoles((Console(_EVENTS, "Events"),))
-            catalog.save_games(games)
-        failures = 0
-        ctx.report(JobProgress("Events", 0, len(games)))
-        for index, game in enumerate(games, 1):
-            self._owner(ctx, account_id)
-            try:
-                response = object_response(self._api.get(
-                    "API_GetGameInfoAndUserProgress.php", credentials,
-                    {"u": credentials.account.username, "g": game.id}, ctx.token, bulk=True),
-                    "Event progress")
-            except RequestError:
-                failures += 1
-            else:
-                self._owner(ctx, account_id)
-                completion = Completion.from_counts(game.id, integer(response.get("NumAwardedToUser")) or 0,
-                                                    integer(response.get("NumAchievements")) or 0,
-                                                    synced_at=self._clock())
-                progress.save_completions(account_id, (completion,))
-            ctx.report(JobProgress("Events", index, len(games), game.title))
-        self._owner(ctx, account_id)
-        discovered = catalog_ids | {game.id for game in games}
-        # A prior interrupted catalog run may already have stored undiscovered events.
-        discovered.update(row.game.id for row in catalog.events(None))
+        discovered = (row.game.id for row in self._foundation.catalog.events(None))
         notices = progress.finish_event_discovery(account_id, discovered, self._clock())
-        return SyncSummary(games=len(games), values=len(games) - failures,
-                           failures=failures, new_events=notices)
+        try:
+            data = object_response(self._api.get("API_GetAchievementOfTheWeek.php", credentials, {}, ctx.token),
+                                   "Achievement of the Week")
+        except RateLimitError as error:
+            return SyncSummary(new_events=notices, failures=1, notice=str(error))
+        except RequestError:
+            return SyncSummary(new_events=notices, failures=1,
+                               notice="Could not refresh the Achievement of the Week.")
+        self._owner(ctx, account_id)
+        achievement = data.get("Achievement")
+        console = data.get("Console")
+        game = data.get("Game")
+        progress.save_achievement_of_the_week(AchievementOfTheWeek(
+            string(achievement.get("Title")) if isinstance(achievement, dict) else None,
+            string(game.get("Title")) if isinstance(game, dict) else None,
+            string(console.get("Name")) if isinstance(console, dict) else None,
+            api_time(data.get("StartAt")),
+        ))
+        ctx.report(JobProgress("Events", 1, 1))
+        return SyncSummary(new_events=notices)
 
     def _median(self, game_id: int, credentials: Credentials,
                 token: Cancellation) -> tuple[int | None, int | None]:
@@ -256,6 +303,8 @@ class Sync:
         title = string(response.get("Title")) or ""
         try:
             seconds, samples = self._median(game_id, credentials, token)
+        except RateLimitError:
+            raise
         except RequestError:
             catalog.record_failure(game_id, MetadataKind.MEDIAN, self._clock())
             raise
@@ -294,6 +343,8 @@ class Sync:
                     ctx.token.check()
                     catalog.record_median(game_id, seconds, samples, self._clock())
                     values += seconds is not None
+            except RateLimitError:
+                raise
             except RequestError:
                 ctx.token.check()
                 catalog.record_failure(game_id, kind, self._clock())
@@ -308,9 +359,20 @@ class Sync:
         unmatched = sum(copy.game_id is None for copy in self._foundation.roms.copies(account_id))
         return replace(result, rematched=rematched, remaining_unmatched=unmatched)
 
+    def _rematch_saved(self, account_id: int) -> None:
+        try:
+            self._rematch(account_id, Cancellation())
+        except NotFoundError:
+            # The originating account may have been removed during the request.
+            pass
+
     def hashes(self, ctx: JobContext, *, expanded: bool = False, force: bool = False) -> SyncSummary:
         account_id = _account_id(ctx)
-        result = self._backfill(ctx, MetadataKind.HASHES, expanded=expanded, force=force)
+        try:
+            result = self._backfill(ctx, MetadataKind.HASHES, expanded=expanded, force=force)
+        except RateLimitError:
+            self._rematch_saved(account_id)
+            raise
         return self._rematch_result(ctx, account_id, result)
 
     def medians(self, ctx: JobContext, *, force: bool = False) -> SyncSummary:
@@ -319,42 +381,10 @@ class Sync:
     def console_hashes(self, ctx: JobContext, *, automatic: bool = False) -> SyncSummary:
         account_id = _account_id(ctx)
         credentials = self._foundation.accounts.credentials(account_id)
-        catalog = self._foundation.catalog
-        queue = tuple(console for console in catalog.missing_hash_consoles(account_id)
-                      if not automatic or console not in self._attempted_consoles)
-        completed = games = values = failures = 0
-        ctx.report(JobProgress("Console hashes", 0, len(queue)))
-        try:
-            for index, console_id in enumerate(queue, 1):
-                self._owner(ctx, account_id)
-                self._attempted_consoles.add(console_id)
-                try:
-                    response = self._game_list(console_id, credentials, ctx.token, hashes=True)
-                    now = self._clock()
-                    entries = tuple((_basic_game(row, console_id, now),
-                                     digest_list(row.get("Hashes"), "Console hash lookup")) for row in response)
-                except RequestError:
-                    failures += 1
-                    break
-                self._owner(ctx, account_id)
-                with self._foundation.database.transaction(write=True) as db:
-                    ensure_console(db, console_id)
-                    catalog.save_games(game for game, _ in entries)
-                    for game, hashes in entries:
-                        if catalog.game(game.id) is not None:
-                            catalog.replace_hashes(game.id, hashes, now)
-                            values += bool(hashes)
-                completed += 1
-                games += len(entries)
-                ctx.report(JobProgress("Console hashes", index, len(queue)))
-            ctx.token.check()
-        except Cancelled:
-            if completed:
-                # Finalize matching for the console results already committed.
-                self._rematch(account_id, Cancellation())
-            raise
-        result = SyncSummary(consoles=completed, games=games, values=values, failures=failures)
-        return self._rematch_result(ctx, account_id, result)
+        queue = self._foundation.catalog.missing_hash_consoles(account_id)
+        if automatic:
+            queue = self._lists_due(tuple(console for console in queue if console not in self._attempted_consoles))
+        return self._fetch_consoles(ctx, credentials, queue, for_matching=True)
 
     def activity(self, account_id: int, token: Cancellation, *,
                  previous: ActivityResult | None = None,

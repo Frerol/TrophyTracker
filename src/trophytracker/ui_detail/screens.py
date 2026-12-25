@@ -197,17 +197,27 @@ class GamePage(DetailPage):
             return
         progress = self.local.progress
         rows = progress.achievements
+        event = self.local.game.console_id == 101
+        completion = progress.completion
+        loaded = progress.checked_at is not None and (
+            bool(rows) or not event or (completion is not None and completion.total == 0))
         hard = self.hardcore
         unlocked = tuple(row for row in rows if row.mode(hard).unlocked is True)
         missing = tuple(row for row in rows if row.mode(hard).unlocked is False)
-        known = progress.checked_at is not None and len(unlocked) + len(missing) == len(rows)
-        has_points = progress.checked_at is not None and all(row.points is not None for row in rows)
-        loaded = progress.checked_at is not None
+        known = loaded and len(unlocked) + len(missing) == len(rows)
+        has_points = loaded and all(row.points is not None for row in rows)
         total = len(rows) if loaded else None
         earned = len(unlocked) if known else None
         earned_points = sum(row.points for row in unlocked) if known and has_points else None
         total_points = sum(row.points for row in rows) if has_points else None
-        self.metrics.setText(summary_text(earned, total, earned_points, total_points))
+        summary = summary_text(earned, total, earned_points, total_points)
+        if event:
+            event_summary = "Event progress unknown"
+            if completion and completion.unlocked is not None and completion.total is not None:
+                event_summary = (f"Event progress · {completion.unlocked}/{completion.total} achievements"
+                                 f" · {completion.percentage:.1f}%")
+            summary = f"{event_summary}\n{summary}" if rows else event_summary
+        self.metrics.setText(summary)
         self.bar.setVisible(known and bool(rows))
         if known and rows:
             self.bar.setValue(round(100 * len(unlocked) / len(rows)))
@@ -233,7 +243,7 @@ class GamePage(DetailPage):
         self.empty.setVisible(not selected)
         if rows:
             self.empty.setText("No achievements match.")
-        elif progress.checked_at:
+        elif loaded:
             self.empty.setText("This game has no achievements.")
         else:
             self.empty.setText("Achievement list unavailable.")

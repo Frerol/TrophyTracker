@@ -51,6 +51,8 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
     refreshed = False
     cards = old.copy()
     error = None
+    cooldown = 0
+    rate_limited = False
     try:
         try:
             following = object_response(api.get("API_GetUsersIFollow.php", credentials,
@@ -93,6 +95,9 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                 except RequestError as exc:
                     error = str(exc)
                     stop = isinstance(exc, (AuthenticationError, RateLimitError))
+                    if isinstance(exc, RateLimitError):
+                        rate_limited = True
+                        cooldown = exc.retry_seconds
                     if ((cached := old.get(key)) and cached.game_id == card.game_id
                             and cached.console_name == card.console_name):
                         card = replace(card, earned=cached.earned, total=cached.total,
@@ -113,6 +118,9 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                 break
     except (AuthenticationError, RateLimitError) as exc:
         error = str(exc)
+        if isinstance(exc, RateLimitError):
+            rate_limited = True
+            cooldown = exc.retry_seconds
 
     token.check()
     foundation.accounts.get(account_id)
@@ -122,7 +130,7 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
         cards = old
     ordered = tuple(sorted(cards.values(), key=lambda card: card.last_seen or _OLDEST, reverse=True))
     retry = min(1500, (previous.retry_seconds if previous else 180) * 2) if error is not None else 180
-    return ActivityResult(ordered, clock(), partial, failed, retry, error)
+    return ActivityResult(ordered, clock(), partial, failed, max(retry, cooldown), error, rate_limited)
 
 
 def now_playing(foundation: Foundation, api: WebApi, clock: Callable[[], datetime], account_id: int,
@@ -162,7 +170,11 @@ def now_playing(foundation: Foundation, api: WebApi, clock: Callable[[], datetim
         foundation.accounts.get(account_id)
         now = clock()
         retry = min(900, (previous.retry_seconds if previous else 60) * 2)
-        notice = f"{exc} Retrying in {retry // 60} minutes."
+        if isinstance(exc, RateLimitError):
+            retry = max(retry, exc.retry_seconds)
+            notice = str(exc)
+        else:
+            notice = f"{exc} Retrying in {retry // 60} minutes."
         if previous is not None:
             return replace(previous, checked_at=now, retry_seconds=retry, notice=notice, new_unlocks=())
         return NowPlayingResult(source, game_id, title, presence, (), now, retry, notice)

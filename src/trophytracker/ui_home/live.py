@@ -105,8 +105,11 @@ class ActivityPanel(Panel):
                 for card in cards:
                     self._add_card(card)
                 self._area.verticalScrollBar().setValue(position)
-            self._message.setText("Unable to refresh activity." if result.failed else "No followed-user activity.")
-            self._message.setVisible(self._rows.count() == 2)
+            message = "Unable to refresh activity." if result.failed else "No followed-user activity."
+            if result.rate_limited and result.error:
+                message = result.error
+            self._message.setText(message)
+            self._message.setVisible(result.rate_limited or self._rows.count() == 2)
 
         def failed(error):
             retry = min(1500, (previous.retry_seconds if previous else 180) * 2)

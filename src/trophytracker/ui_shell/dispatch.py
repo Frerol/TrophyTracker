@@ -27,7 +27,10 @@ def _consume(inbox: SimpleQueue, results: SimpleQueue) -> None:
             error_type = type(error) if type(error) in (
                 AuthenticationError, Cancelled, DatabaseDamageError, RateLimitError, RequestError
             ) else TrackerError
-            results.put((number, None, error_type(redactor.redact(str(error)))))
+            safe = redactor.redact(str(error))
+            error = (RateLimitError(safe, error.retry_seconds) if isinstance(error, RateLimitError)
+                     else error_type(safe))
+            results.put((number, None, error))
         except BaseException:
             logging.getLogger(__name__).error("Unexpected background operation failure")
             results.put((number, None, TrackerError("The operation failed unexpectedly.")))

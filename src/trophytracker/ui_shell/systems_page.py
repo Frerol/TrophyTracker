@@ -1,12 +1,13 @@
 """Settings overview for configured emulators and ROM folders."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from ..domain import EmulatorConfig, RomFolder
-from ..errors import Cancelled, TrackerError
-from ..jobs import Cancellation
+from ..errors import BusyError, Cancelled, TrackerError
+from ..jobs import Cancellation, JobHandle, JobSnapshot, JobState
+from ..sync import SyncSummary
 from ..launch.cores import core_display_name
 from ..launch.discovery import emulator_display_name
 from ..systems import read_systems, SystemConfiguration, SystemsSnapshot
@@ -30,6 +31,9 @@ class SystemsPage(QWidget):
         self._editor: SystemEditor | None = None
         self._highlighted: int | None = None
         self._scan_folders: tuple[int, ...] = ()
+        self._fetch: JobHandle[SyncSummary] | None = None
+        self._fetch_display: Display | None = None
+        self._pending_lists: dict[int, None] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -52,6 +56,15 @@ class SystemsPage(QWidget):
         feedback.addWidget(self.scan)
         self._feedback.hide()
         layout.addWidget(self._feedback)
+        catalog_feedback = QHBoxLayout()
+        self.catalog_status = label("")
+        self.catalog_status.setWordWrap(True)
+        catalog_feedback.addWidget(self.catalog_status, 1)
+        self.cancel_fetch = Button("Cancel fetch", compact=True)
+        self.cancel_fetch.clicked.connect(self._cancel_catalog)
+        self.cancel_fetch.hide()
+        catalog_feedback.addWidget(self.cancel_fetch)
+        layout.addLayout(catalog_feedback)
         self._rows = QVBoxLayout()
         self._rows.setSpacing(12)
         layout.addLayout(self._rows)
@@ -63,7 +76,10 @@ class SystemsPage(QWidget):
         self._display = display
         self._highlighted = None
         self._scan_folders = ()
+        self._pending_lists.clear()
         self._feedback.hide()
+        self.catalog_status.clear()
+        self.cancel_fetch.hide()
         self._clear_rows()
         if self._editor is not None:
             self._editor.reject()
@@ -169,6 +185,8 @@ class SystemsPage(QWidget):
         heading.addWidget(more)
         menu = QMenu(more)
         menu.setAccessibleName(f"Removal actions for {console.name}")
+        if system.has_game_list and self._display.account is not None:
+            menu.addAction("Refresh Game List", lambda: self._fetch_catalog(console.id, if_stale=False))
         if system.emulator:
             menu.addAction("Remove emulator", lambda: self._remove(system))
         for folder in system.folders:
@@ -192,6 +210,14 @@ class SystemsPage(QWidget):
                                            choose_folder=True))
         else:
             layout.addWidget(label("Choose a displayed account to configure ROM folders."))
+        if not system.has_game_list:
+            row = QHBoxLayout()
+            row.addWidget(label("Game list not fetched"), 1)
+            fetch = Button("Fetch Game List", compact=True)
+            fetch.setEnabled(self._display.account is not None)
+            fetch.clicked.connect(lambda: self._fetch_catalog(console.id, if_stale=False))
+            row.addWidget(fetch)
+            layout.addLayout(row)
         return card
 
     @staticmethod
@@ -258,6 +284,72 @@ class SystemsPage(QWidget):
         self._show_status(outcome)
         self.saved.emit()
         self._shell.notify_changes(frozenset({"roms", "emulators"}))
+        if self._display.account is not None:
+            self._fetch_catalog(console_id, if_stale=True)
+
+    def _fetch_catalog(self, console_id: int, *, if_stale: bool) -> None:
+        self._start_catalog_fetch((console_id,), if_stale=if_stale)
+
+    def _start_catalog_fetch(self, console_ids: tuple[int, ...], *, if_stale: bool) -> None:
+        display = self._display
+        if display.account is None:
+            return
+        sync = self._services.sync
+
+        def complete(result: SyncSummary) -> None:
+            self.catalog_status.setText("Game list and ROM hashes fetched." if result.consoles else "")
+            if result.consoles:
+                self._shell.notify_changes(frozenset({"catalog", "roms"}))
+
+        def failed(error: TrackerError) -> None:
+            if not isinstance(error, Cancelled):
+                self.catalog_status.setText(str(error))
+                self._shell.notify_changes(frozenset({"catalog", "roms"}))
+
+        try:
+            self._fetch = self._shell.coordinate(
+                "Fetch System Game Lists", lambda ctx: sync.fetch_catalog(ctx, console_ids, if_stale=if_stale),
+                complete, failed, display=display)
+        except BusyError as error:
+            if if_stale:
+                self._pending_lists.update(dict.fromkeys(console_ids))
+                self.catalog_status.setText(f"The game list will be checked after {error.running} finishes.")
+            else:
+                self.catalog_status.setText(str(error))
+        except TrackerError as error:
+            if not isinstance(error, Cancelled):
+                self.catalog_status.setText(str(error))
+        else:
+            self._fetch_display = display
+            self.catalog_status.setText("Checking the system game list…")
+            self.cancel_fetch.show()
+
+    def _cancel_catalog(self) -> None:
+        if self._fetch is not None:
+            self._fetch.cancel()
+
+    def _fetch_pending(self) -> None:
+        if self._pending_lists and self._services.foundation.jobs.active() is None:
+            console_ids = tuple(self._pending_lists)
+            self._pending_lists.clear()
+            self._start_catalog_fetch(console_ids, if_stale=True)
+
+    def job_changed(self, snapshot: JobSnapshot) -> None:
+        if snapshot.state is not JobState.RUNNING and self._pending_lists:
+            QTimer.singleShot(0, self, self._fetch_pending)
+        if self._fetch is None or self._fetch.id != snapshot.id:
+            return
+        visible = self._fetch_display is not None and self._fetch_display.matches(self._display)
+        if snapshot.state is JobState.RUNNING:
+            if visible and snapshot.progress:
+                self.catalog_status.setText(snapshot.progress.detail or snapshot.progress.phase)
+            return
+        self._fetch = None
+        self._fetch_display = None
+        self.cancel_fetch.hide()
+        if visible and snapshot.state is JobState.CANCELLED:
+            self.catalog_status.setText("Game list fetch cancelled. Saved results are available.")
+            self._shell.notify_changes(frozenset({"catalog", "roms"}))
 
     def _start_scan(self) -> None:
         if self._scan_folders:

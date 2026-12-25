@@ -97,8 +97,9 @@ def _prepare(
 
     foundation = open_foundation(paths, preserve_backup=preserve_backup)
     library = Library(foundation, RomHasher(foundation.paths, child_environment))
-    services = Services(foundation, library, Sync(foundation, WebApi(), library.rematch_unmatched),
-                        Artwork(foundation, suggest_title), Launch(foundation),
+    api = WebApi(cooldown_path=paths.root / "ra-cooldown", check_account=foundation.accounts.get)
+    services = Services(foundation, library, Sync(foundation, api, library.rematch_unmatched),
+                        Artwork(foundation, suggest_title, api=api), Launch(foundation),
                         Transfer(foundation, KeyringVault()))
     with foundation.database.transaction():
         return (services, foundation.accounts.all(), WindowState.read(foundation.preferences),

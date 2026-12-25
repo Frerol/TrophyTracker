@@ -1,13 +1,16 @@
 """Persistence for profile snapshots, achievement progress and event notices."""
 from collections.abc import Iterable
 from datetime import datetime
+import json
 
 from .catalog import _completion
 from .database import Database, read_time, timestamp
 from .domain import (
-    Award, Completion, DetailAchievement, GameDetail, ModeUnlock, Notification, ProfileStats, Unlock,
+    AchievementOfTheWeek, Award, Completion, DetailAchievement, GameDetail, ModeUnlock, Notification, ProfileStats, Unlock,
 )
 from .errors import NotFoundError
+
+_WEEKLY = "events.achievement_of_the_week"
 
 
 def _unlock_values(account_id: int, unlock: Unlock) -> tuple[object, ...]:
@@ -91,6 +94,12 @@ class Progress:
     def save_profile(self, account_id: int, stats: ProfileStats, completions: Iterable[Completion],
                      awards: Iterable[Award]) -> None:
         with self._db.transaction(write=True) as db:
+            self._owner(db, account_id)
+            db.execute(
+                """DELETE FROM completion AS c WHERE account_id=? AND game_id IN
+                (SELECT id FROM game WHERE console_id=101) AND NOT EXISTS (
+                    SELECT 1 FROM game_detail d WHERE d.account_id=c.account_id AND d.game_id=c.game_id
+                )""", (account_id,))
             self.save_completions(account_id, completions)
             db.execute(
                 """INSERT INTO profile VALUES (?,?,?,?,?,?,?,?,?,?)
@@ -151,8 +160,9 @@ class Progress:
                     row["achievement_id"], row["title"], row["description"], row["points"], row["badge"],
                     hard, soft, row["display_order"],
                 ))
+            event = db.execute("SELECT 1 FROM game WHERE id=? AND console_id=101", (game_id,)).fetchone()
             return GameDetail(tuple(achievements), read_time(snapshot["checked_at"]), snapshot["cover"],
-                              snapshot["forum_topic"])
+                              snapshot["forum_topic"], self.completion(account_id, game_id) if event else None)
 
     def save_game_detail(self, account_id: int, game_id: int, detail: GameDetail) -> None:
         with self._db.transaction(write=True) as db:
@@ -167,6 +177,24 @@ class Progress:
                   row.hardcore.unlocked, row.softcore.unlocked, timestamp(row.hardcore.date),
                   timestamp(row.softcore.date), row.order) for row in detail.achievements),
             )
+            if detail.completion is not None:
+                self.save_completions(account_id, (detail.completion,))
+
+    def achievement_of_the_week(self) -> AchievementOfTheWeek | None:
+        with self._db.transaction() as db:
+            row = db.execute("SELECT value FROM global_pref WHERE key=?", (_WEEKLY,)).fetchone()
+        if row:
+            achievement, game, console, starts = json.loads(row[0])
+            return AchievementOfTheWeek(achievement, game, console, read_time(starts))
+        return None
+
+    def save_achievement_of_the_week(self, weekly: AchievementOfTheWeek) -> None:
+        value = json.dumps((weekly.achievement, weekly.game, weekly.console, timestamp(weekly.starts_at)))
+        with self._db.transaction(write=True) as db:
+            if weekly == AchievementOfTheWeek():
+                db.execute("DELETE FROM global_pref WHERE key=?", (_WEEKLY,))
+            else:
+                db.execute("INSERT OR REPLACE INTO global_pref VALUES (?,?)", (_WEEKLY, value))
 
     def finish_event_discovery(self, account_id: int, discovered: Iterable[int], now: datetime) -> int:
         with self._db.transaction(write=True) as db:

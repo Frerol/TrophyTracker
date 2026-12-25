@@ -48,7 +48,9 @@ class AuthenticationError(RequestError):
 
 
 class RateLimitError(RequestError):
-    pass
+    def __init__(self, message: str, retry_seconds: int = 0) -> None:
+        super().__init__(message)
+        self.retry_seconds = retry_seconds
 
 
 class LaunchError(TrackerError):

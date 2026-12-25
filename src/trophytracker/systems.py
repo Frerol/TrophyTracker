@@ -14,6 +14,7 @@ class SystemConfiguration:
     console: Console
     emulator: EmulatorConfig | None
     folders: tuple[RomFolder, ...]
+    has_game_list: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +32,7 @@ def read_systems(foundation: Foundation, account_id: int | None, token: Cancella
         consoles = foundation.catalog.configurable_consoles()
         emulators = {item.console_id: item for item in foundation.emulators.all()}
         folders = foundation.roms.folders(account_id) if account_id is not None else ()
+        coverage = foundation.catalog.list_coverage()
         copies = (foundation.roms.copies(account_id)
                   if count_roms and folders and account_id is not None else ())
 
@@ -44,7 +46,7 @@ def read_systems(foundation: Foundation, account_id: int | None, token: Cancella
         counts.update(parent for parent in copy.path.parents if parent in roots)
 
     systems = {item.id: SystemConfiguration(item, emulators.get(item.id),
-                                            tuple(grouped.get(item.id, ())))
+                                            tuple(grouped.get(item.id, ())), item.id in coverage)
                for item in consoles if item.id in emulators or item.id in grouped}
     return SystemsSnapshot(consoles, systems, tuple(grouped.get(None, ())), dict(counts))
 

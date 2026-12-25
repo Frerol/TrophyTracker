@@ -140,3 +140,35 @@
   user's full ROM path. Unmatched entries without a digest are explained as a
   hash-calculation failure in Library rather than as missing from the catalog;
   explicit Verify hashes retries them after a helper becomes available.
+- PLAN-NET-2: Coordinated jobs hold waits up to 60 seconds with a visible retry
+  time and a cancel control. A longer wait ends the job and shows the retry time
+  in the system's local timezone. A hintless bulk request uses the existing
+  1, 2 and 4 second retry sequence, followed by a shared 4 second cooldown if
+  the final attempt also receives a 429. One-shot requests stop on a 429.
+  RetroAchievements artwork uses the same cooldown and can still use its cache.
+- PLAN-NET-2: The cooldown file holds the UTC receipt and expiry times and the
+  monotonic receipt time. It lives outside the database so switching accounts or
+  restoring a backup cannot clear it. In-session waits use monotonic time.
+  On relaunch, the UTC deadline survives a reboot and the monotonic time protects
+  against early requests when the clock jumps forward on the same boot. An
+  HTTP-date hint uses the server's Date header when present. Invalid, expired
+  or implausible hints beyond 100 years use the local backoff.
+- PLAN-NET-3: A system list and its hashes stay fresh for 30 days. A save commits
+  before requesting the list, and a failed request leaves a retry control in
+  Systems. Regular sync refreshes the console registry and the union of shared
+  emulators, the displayed account's assigned folders and its indexed ROM
+  consoles. It also fetches the Events list before saving completion progress.
+  The explicit full fetch confirms one request per console from the cached
+  registry. With no registry it first makes one lookup to obtain the count.
+  Successful fetches, including empty lists, are recorded in existing global
+  preferences. Catalog timestamps establish coverage for older databases that
+  already have games, including consoles outside the scope of future regular
+  syncs. Imported rows without a list timestamp can still be browsed.
+- PLAN-NET-4: A regular sync makes one optional Achievement of the Week lookup.
+  Only its title, game, console and start time are cached in existing global
+  preferences. A failed lookup keeps the previous entry and its date. The
+  existing silent first-discovery baseline and deduplicated unread notices
+  still apply. Participation requires at least one unlock. Profile refresh
+  replaces old event progress from the completion pages, preserving snapshots
+  obtained by opening an event. Zero unlocks from an explicit lookup can be
+  shown in that event's detail. No schema migration is needed.

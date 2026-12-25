@@ -1414,11 +1414,12 @@ class LibraryPage(Page):
                 self._request_reload(preserve_scroll=True)
                 return
             text = (
-                f"Catalog hash fetch failed: {error}. Use Fetch catalog hashes in the "
+                f"Catalog hash fetch stopped. {error} Use Fetch catalog hashes in the "
                 "Unmatched filter to retry."
             )
             self.status_label.setText(text)
             self.status_label.show()
+            self._shell.notify_changes(frozenset({"catalog", "roms"}))
             self._request_reload(preserve_scroll=True)
 
         handle, error = self._run_job(

@@ -2,19 +2,19 @@
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QUrl, QModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QDesktopServices, QColor, QFont, QKeyEvent, QPainter, QPixmap
+from PySide6.QtCore import QModelIndex, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QListView, QListWidget, QListWidgetItem, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
 from ..artwork import ArtRequest, ArtworkImage
-from ..domain import Award, CatalogRow, Notification
+from ..domain import AchievementOfTheWeek, Award, CatalogRow, Notification
 from ..errors import TrackerError
 from ..jobs import Cancellation
 from ..ui_shell.components import Button, label
-from ..ui_shell.ports import Display, Page, Services, ShellPort
+from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import COLORS, PAGE_MARGINS
 from .widgets import counted, pixmap, wrapped
 
@@ -24,6 +24,7 @@ class _Snapshot:
     awards: tuple[Award, ...]
     events: tuple[CatalogRow, ...]
     notices: tuple[Notification, ...]
+    weekly: AchievementOfTheWeek | None = None
 
 
 class _ArtDelegate(QStyledItemDelegate):
@@ -117,15 +118,21 @@ class AwardsPage(Page):
             container = QWidget()
             column = QVBoxLayout(container)
             if index == 2:
+                self._weekly_heading = label("Achievement of the Week", "heading")
+                self._weekly = wrapped("")
+                column.addWidget(self._weekly_heading)
+                column.addWidget(self._weekly)
                 self._notice = wrapped("", "heading")
                 self._mark = Button("Mark all read")
                 self._mark.clicked.connect(self._mark_read)
                 column.addWidget(self._notice)
                 column.addWidget(self._mark, alignment=Qt.AlignmentFlag.AlignLeft)
+                self._participation = label("Events with progress", "heading")
+                column.addWidget(self._participation)
             empty = wrapped("")
             column.addWidget(empty)
             view = _EventList() if index == 2 else QListWidget()
-            view.setAccessibleName(name)
+            view.setAccessibleName("Events with progress" if index == 2 else name)
             view.setItemDelegate(_ArtDelegate(view, self, index != 2))
             view.setUniformItemSizes(True)
             if index != 2:
@@ -139,6 +146,15 @@ class AwardsPage(Page):
                 view.setCursor(Qt.CursorShape.PointingHandCursor)
                 view.itemClicked.connect(self._open_event)
             column.addWidget(view, 1)
+            if index == 2:
+                self._all_heading = label("All events", "heading")
+                self._all_events = _EventList()
+                self._all_events.setAccessibleName("All events")
+                self._all_events.setCursor(Qt.CursorShape.PointingHandCursor)
+                self._all_events.setUniformItemSizes(True)
+                self._all_events.itemClicked.connect(self._open_event)
+                column.addWidget(self._all_heading)
+                column.addWidget(self._all_events, 2)
             self._views.append(view)
             self._empty.append(empty)
             self._tabs.addTab(container, name)
@@ -183,7 +199,8 @@ class AwardsPage(Page):
             with foundation.database.transaction():
                 return _Snapshot(foundation.progress.awards(account.id),
                                  foundation.catalog.events(account.id),
-                                 foundation.progress.notices(account.id, kind="event", unread_only=True))
+                                 foundation.progress.notices(account.id, kind="event", unread_only=True),
+                                 foundation.progress.achievement_of_the_week())
 
         def done(snapshot):
             if version == self._read_version:
@@ -209,12 +226,13 @@ class AwardsPage(Page):
         badges = tuple(item for item in data.awards if not item.event)
         events = tuple(item for item in data.awards if item.event)
         unread = {item.game_id: item.message for item in data.notices}
+        participation = tuple(entry for entry in data.events if entry.completion is not None)
         for index, (name, entries, empty) in enumerate((
             ("Badges", badges, "No badges yet." if events else "Sync profile to load awards."),
             ("Event awards", events, "No event awards yet."),
-            ("Events", data.events, "Run Sync Everything from the catalog to load events."),
+            ("Events", participation, "No event participation recorded."),
         )):
-            self._tabs.setTabText(index, f"{name} ({len(entries)})")
+            self._tabs.setTabText(index, f"{name} ({len(data.events) if index == 2 else len(entries)})")
             view = self._views[index]
             position = view.verticalScrollBar().value()
             view.clear()
@@ -234,13 +252,13 @@ class AwardsPage(Page):
                     item = QListWidgetItem(f"NEW · {game.title}" if new else game.title)
                     item.setSizeHint(QSize(132, 56))
                     progress = entry.completion
-                    caption = "Progress not synced yet"
+                    caption = "Progress unknown"
                     if progress and progress.unlocked is not None and progress.total is not None:
-                        caption = f"{progress.unlocked}/{progress.total} achievements"
+                        caption = f"{progress.unlocked}/{progress.total} achievements · {progress.percentage:.1f}%"
                     item.setData(Qt.ItemDataRole.UserRole, game.id)
                     item.setData(Qt.ItemDataRole.UserRole + 2, new)
                     item.setData(Qt.ItemDataRole.UserRole + 3, caption)
-                    item.setToolTip(f"Open {game.title} on RetroAchievements")
+                    item.setToolTip(f"View progress for {game.title}")
                     request = ArtRequest("game", 40, game=game)
                 item.setData(Qt.ItemDataRole.AccessibleTextRole,
                              f"{item.text()}, {caption}" if index == 2 else item.text())
@@ -248,13 +266,44 @@ class AwardsPage(Page):
                 view.addItem(item)
             view.doItemsLayout()
             view.verticalScrollBar().setValue(position)
+        self._render_event_sections(data, bool(account and snapshot), unread)
         count = len(data.notices)
         names = ", ".join(item.message for item in data.notices[:3])
-        extra = " and more" if count > 3 else ""
+        extra = f" and {count - 3} more" if count > 3 else ""
         self._notice.setText(f"{counted(count, 'unread event')} · {names}{extra}")
         self._notice.setVisible(bool(count))
         self._mark.setVisible(bool(count))
         self._mark.setEnabled(True)
+
+    def _render_event_sections(self, data: _Snapshot, loaded: bool, unread: dict[int, str]) -> None:
+        weekly = data.weekly
+        self._weekly_heading.setVisible(loaded)
+        self._weekly.setVisible(loaded)
+        self._participation.setVisible(loaded)
+        self._all_heading.setVisible(loaded)
+        self._all_events.setVisible(bool(data.events))
+        if weekly is None:
+            self._weekly.setText("Achievement of the Week unavailable.")
+        else:
+            game = " · ".join(filter(None, (weekly.game, weekly.console)))
+            date = f"Starts {weekly.starts_at:%Y-%m-%d} UTC" if weekly.starts_at else None
+            self._weekly.setText(" · ".join(filter(None, (weekly.achievement, game, date))))
+        if loaded and not data.events:
+            self._empty[2].setText("Sync Profile, Systems and Events from the catalog to load events.")
+        position = self._all_events.verticalScrollBar().value()
+        self._all_events.clear()
+        for entry in sorted(data.events, key=lambda row: (row.game.title.casefold(), row.game.id)):
+            game = entry.game
+            item = QListWidgetItem(game.title)
+            item.setData(Qt.ItemDataRole.UserRole, game.id)
+            if game.id in unread:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+                item.setForeground(QColor(COLORS["gold"]))
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, f"New event, {game.title}")
+            self._all_events.addItem(item)
+        self._all_events.verticalScrollBar().setValue(position)
 
     def _mark_read(self) -> None:
         account = self._display.account
@@ -283,7 +332,7 @@ class AwardsPage(Page):
 
     def _open_event(self, item: QListWidgetItem) -> None:
         game_id = item.data(Qt.ItemDataRole.UserRole)
-        QDesktopServices.openUrl(QUrl(f"https://retroachievements.org/game/{game_id}"))
+        self._shell.open_game(GameRoute(game_id))
 
     def image(self, request: ArtRequest | None) -> QPixmap | None:
         if request is None or request in self._failed:

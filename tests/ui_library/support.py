@@ -136,6 +136,13 @@ class FakeSync:
     def __init__(self) -> None:
         self.hash_calls: list[bool] = []
         self.hash_hook = None
+        self.catalog_hook = None
+
+    def fetch_catalog(self, ctx, console_ids, *, if_stale=False) -> SyncSummary:
+        ctx.token.check()
+        if self.catalog_hook is not None:
+            return self.catalog_hook(ctx, console_ids, if_stale)
+        return SyncSummary()
 
     def console_hashes(self, ctx, *, automatic: bool = False) -> SyncSummary:
         self.hash_calls.append(automatic)
