@@ -24,7 +24,7 @@ Each work package exclusively owns its listed files and test directory.
 | GUI explorer + lists | `ui_catalog/` | `tests/ui_catalog/` | Catalog, lists, sync, artwork, shell protocol |
 | GUI library | `ui_library/` | `tests/ui_library/` | Library, sync, artwork, launch, ROMs, shell protocol |
 | GUI details | `ui_detail/` | `tests/ui_detail/` | Progress, sync, artwork, launch, lists and shell protocol |
-| Packaging | `packaging/`, `assets/branding/`, `assets/fonts/` at repository root | `tests/packaging/` | Foundation version, shell entry point |
+| Packaging | `packaging/`, `assets/branding/`, `assets/consoles/`, `assets/fonts/` at repository root | `tests/packaging/` | Foundation version, shell entry point |
 
 Land the foundation first. All five service packages and the shell protocol can
 then be built concurrently against these contracts. GUI packages can build
@@ -533,6 +533,13 @@ account-menu updates and startup/shutdown. Data-change areas use
 `artwork`. Dispatch a change to visible pages with the current display.
 `__main__.py` calls `run()` and is the single source/frozen application entry point.
 
+The sidebar holds Search, the four destinations and the displayed account.
+Search and Ctrl+K open Home's embedded Explorer. Shared controls live in
+`components`, colours and the style sheet in `theme`, relative and exact times
+in `times`, and console artwork in `console_icons`. `EditorDialog` is the
+frameless base of the editor windows. Pages use these instead of defining their
+own variants.
+
 ### GUI home + awards — `trophytracker.ui_home`
 
 ```python
@@ -544,8 +551,9 @@ def create_awards(services: Services, shell: ShellPort) -> Page: ...
 ```
 
 The shell passes the reusable embedded Explorer to Home. Home owns profile
-freshness, metrics, Continue Playing, awards summary, and the two live
-poll timers. Awards shares display state and emits the events change after
+freshness, metrics, Continue Playing, the awards summary, Now Playing with its
+one-minute check, and followed-user activity, which is fetched only on request.
+Awards shares display state and emits the events change after
 marking notices read. Home owns invoking the opportunistic profile refresh
 after activation/visibility. It and the shell cooperate via Page hooks.
 Library and Home use the same cover and launch services.

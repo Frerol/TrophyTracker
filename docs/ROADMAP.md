@@ -27,17 +27,18 @@ machine, and the Android companion starts only after desktop 1.0.
 
 - [x] Systems: emulator and ROM folders in one place, with readable console
   names (PLAN-SYS-1 to PLAN-SYS-5)
-- [ ] Accounts, Sync and Backup sections (PLAN-SYS-6): the sections exist, their
-  final content comes with the new design
+- [x] Accounts, Sync and Backup sections (PLAN-SYS-6)
 
 **New look**, from the [supplied design](design/README.md)
 
-- [ ] Shared components, sidebar and Home (PLAN-LOOK-1 to PLAN-LOOK-3)
-- [ ] Settings with console icons (PLAN-LOOK-6 and PLAN-LOOK-7)
+- [x] Shared components, sidebar and Home (PLAN-LOOK-2 and PLAN-LOOK-3)
+- [x] Settings with console icons (PLAN-LOOK-6 and PLAN-LOOK-7)
 - [ ] Library, game and achievement screens (PLAN-LOOK-4 and PLAN-LOOK-5)
-- [ ] Shared messages for errors and empty screens (PLAN-LOOK-8)
+- [ ] The remaining screens, such as Lists and the catalog (PLAN-LOOK-1)
+- [ ] Shared messages for errors and empty screens (PLAN-LOOK-8): in use on Home
+  and Settings
 - [ ] First-run setup (PLAN-LOOK-9)
-- [ ] Record play sessions (PLAN-SESSION-1)
+- [x] Record play sessions (PLAN-SESSION-1)
 
 **Safety and service use**, also in section 16
 
@@ -45,7 +46,7 @@ machine, and the Android companion starts only after desktop 1.0.
 - [x] Save a safety copy before a restore (PLAN-SAFE-2) and state what a backup
   covers (PLAN-SAFE-3)
 - [x] Restore a backup when the current database is damaged (PLAN-SAFE-5)
-- [ ] Fetch followed-user activity only on request (PLAN-NET-1)
+- [x] Fetch followed-user activity only on request (PLAN-NET-1)
 - [x] Respect the full wait time RetroAchievements asks for (PLAN-NET-2)
 - [x] Fetch game lists by console (PLAN-NET-3) and event progress on demand
   (PLAN-NET-4)
@@ -63,8 +64,10 @@ machine, and the Android companion starts only after desktop 1.0.
 A first round from source on 2026-12-25, on Linux with a real account, passed:
 sync, comparison with the website, scanning and launching one SNES game through
 an EmuDeck RetroArch launcher and one Wii game through Dolphin, use without a
-connection, and creating a backup. Restoring a backup, native and Flatpak
-RetroArch, GameCube and a larger library are still untested. The items below
+connection, and creating a backup. Later that day one GameCube game through
+Dolphin, the new Home and Settings, and the recording of play sessions, with
+correct durations, passed too. Restoring a backup, native and Flatpak RetroArch
+and a larger library are still untested. The items below
 are checked once they pass with the AppImage.
 
 - [ ] Sync the profile and the catalog
@@ -79,6 +82,7 @@ are checked once they pass with the AppImage.
 - [ ] Update notice: connect the existing notice strip to GitHub releases
 - [ ] Issue template that warns against sharing the web API key
 - [ ] Version number, changelog and checksums
+- [ ] New README screenshots of Library and a game, after their new look
 - [ ] Publish 0.1 beta and update the README with the download
 
 ## 2. Desktop 0.2, Windows — planned

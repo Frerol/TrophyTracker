@@ -1181,7 +1181,7 @@ class LibraryPage(Page):
                 QMessageBox.information(
                     self, "Match to Game",
                     f"No achievement-enabled games for {console_name} are in the local "
-                    "catalog. Sync the catalog from Home's Explore catalog first.")
+                    "catalog. Get this console's game list in Settings, under Systems, first.")
                 return
             suggested = suggest_title(rom_title(selected_copy.path), games)
             dialog = MatchDialog(self, games, console_name, selected_copy.path.name, suggested)
