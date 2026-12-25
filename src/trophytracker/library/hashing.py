@@ -16,7 +16,7 @@ from typing import Literal
 from zipfile import BadZipFile, ZipFile
 import zlib
 
-from .. import child_process
+from .. import child_process, paths
 from ..jobs import Cancellation
 from ..paths import AppPaths
 from .disc import psp_disc
@@ -91,7 +91,7 @@ class RomHasher:
             bundle = Path(getattr(sys, "_MEIPASS", executable_root))
             locations.extend((bundle / "tools", executable_root / "tools"))
         else:
-            locations.append(self._paths.root / "tools")
+            locations.append(paths.checkout_root() / "tools")
         for tools in locations:
             for folder in (tools / "rahasher", tools):
                 if found := _which(str(folder / name), env):

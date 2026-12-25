@@ -23,6 +23,8 @@ class LibraryTests(FoundationTest):
         self.token = Cancellation()
         self.progress = []
         self.ctx = JobContext(self.account, self.token, self.progress.append)
+        self.enterContext(patch("trophytracker.paths.checkout_root",
+                                return_value=self.paths.root / "checkout"))
         self.app.catalog.save_consoles([Console(4, "Game Boy"), Console(5, "Game Boy Advance")])
         self.hasher = RomHasher(self.paths, lambda: {"PATH": ""})
         self.library = Library(self.app, self.hasher)
