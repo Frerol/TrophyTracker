@@ -114,3 +114,11 @@
   exposed as the boolean `Account.key_in_fallback`; no API returns the key for
   the notice. A failed retry keeps the notice with an inline failure message
   until a later retry moves the key or the affected accounts change.
+- Dolphin conversions for RVZ, WIA and GCZ always use a temporary directory in
+  the application cache folder (`trophytracker-disc-hash`), never
+  `XDG_RUNTIME_DIR`, so large temporary ISOs stay on disk-backed application
+  storage instead of consuming the desktop runtime folder. Conversion failures
+  log one warning with the failure cause and only the file basename, never the
+  user's full ROM path. Unmatched entries without a digest are explained as a
+  hash-calculation failure in Library rather than as missing from the catalog;
+  explicit Verify hashes retries them after a helper becomes available.

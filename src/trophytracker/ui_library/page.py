@@ -564,22 +564,42 @@ class LibraryPage(Page):
         if (self._status != LibraryStatus.UNMATCHED or not self._entries):
             self._hint_panel_clear()
             return
-        visible_consoles = {entry.console_id for entry in self._entries
-                            if entry.game is None}
+        unmatched = [entry for entry in self._entries if entry.game is None]
+        without_digest = [entry for entry in unmatched
+                          if not any(copy.digest for copy in entry.copies)]
+        with_digest = [entry for entry in unmatched
+                       if any(copy.digest for copy in entry.copies)]
+        visible_consoles = {entry.console_id for entry in with_digest}
         missing = sorted(set(self._missing_hash_consoles) & visible_consoles,
                          key=lambda cid: (self._console_name(cid).casefold(), cid))
+        parts: list[str] = []
+        if without_digest:
+            subject = ("this file's hash" if len(without_digest) == 1
+                       else "these files' hashes")
+            parts.append(
+                f"TrophyTracker could not calculate {subject}. For RVZ, WIA and GCZ "
+                "on GameCube or Wii, Dolphin (dolphin-tool or its Flatpak) and free disk "
+                "space are needed. Install Dolphin with free disk space, then use Verify "
+                "hashes or right-click a card and choose Match to game to match it by hand."
+            )
+        if with_digest:
+            if missing:
+                names = ", ".join(self._console_name(cid) for cid in missing)
+                parts.append(
+                    f"Catalog hashes have not been fetched for {names}. Fetching takes one "
+                    "request per console."
+                )
+            else:
+                parts.append(
+                    "These files' hashes are not in the RetroAchievements catalog. They may be "
+                    "hacks, translations or other dumps without an achievement set. Right-click "
+                    "a card and choose Match to game to associate a file manually."
+                )
+        self.hint_label.setText("\n\n".join(parts))
         if missing:
-            names = ", ".join(self._console_name(cid) for cid in missing)
-            self.hint_label.setText(
-                f"Catalog hashes have not been fetched for {names}. Fetching takes one "
-                "request per console.")
             self.fetch_hashes_button.show()
             self.fetch_hashes_button.setEnabled(self._job_kind != "hash_fetch")
         else:
-            self.hint_label.setText(
-                "These files' hashes are not in the RetroAchievements catalog. They may be "
-                "hacks, translations or other dumps without an achievement set. Right-click "
-                "a card and choose Match to game to associate a file manually.")
             self.fetch_hashes_button.hide()
         self.hint_panel.show()
 

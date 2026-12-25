@@ -1,12 +1,15 @@
+import errno
 import os
 from pathlib import Path
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zlib
 
+from trophytracker.errors import Cancelled
 from trophytracker.jobs import Cancellation
 from trophytracker.library import HashResult, RomHasher
 from trophytracker.library.disc import DamagedDisc, SECTOR
@@ -254,7 +257,186 @@ class HashingTests(unittest.TestCase):
         path = self.file("Compressed.gcz", b"GCZ")
         with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
               patch("trophytracker.library.hashing._which", return_value="dolphin-tool"),
-              patch("trophytracker.library.hashing._run", side_effect=[None, b""]) as run):
+              patch("trophytracker.library.hashing._run", side_effect=[None, b""]) as run,
+              self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
             self.assertEqual(self.hasher.hash(path, 16, self.token), HashResult(None, "unavailable"))
             self.assertEqual(run.call_count, 2)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("conversion failed or timed out", logs.output[0])
+        self.assertEqual(list(self.paths.cache("trophytracker-disc-hash").iterdir()), [])
+
+    def test_conversion_ignores_writable_large_runtime_folder(self):
+        """LIB-19: temporary ISOs use application cache space, never XDG_RUNTIME_DIR."""
+        runtime = self.root / "runtime"
+        runtime.mkdir()
+        env = {"PATH": "", "XDG_RUNTIME_DIR": str(runtime)}
+        hasher = RomHasher(self.paths, lambda: env)
+        path = self.file("Compressed Wii.rvz", b"RVZ")
+        digest = md5(b"converted")
+        outputs = []
+
+        def run(command, env, token, timeout, **kwargs):
+            if "convert" in command:
+                output = Path(command[command.index("-o") + 1])
+                outputs.append(output)
+                output.write_bytes(b"converted")
+                return b""
+            if command[-1].endswith(".iso"):
+                return digest.encode()
+            return None
+
+        with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+              patch("trophytracker.library.hashing._which",
+                    side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+              patch("trophytracker.library.hashing._run", side_effect=run),
+              patch("trophytracker.library.hashing.shutil.disk_usage",
+                    return_value=SimpleNamespace(total=2 * 1024**3, used=0,
+                                                 free=2 * 1024**3))):
+            self.assertEqual(hasher.hash(path, 19, self.token),
+                             HashResult(digest, "converted-disc"))
+        self.assertEqual(len(outputs), 1)
+        self.assertTrue(outputs[0].is_relative_to(
+            self.paths.cache("trophytracker-disc-hash")))
+        self.assertFalse(outputs[0].is_relative_to(runtime))
+        self.assertFalse(outputs[0].exists())
+        self.assertEqual(list(runtime.iterdir()), [])
+
+    def test_conversion_failures_log_one_warning_with_cause_and_no_full_path(self):
+        """LIB-18 LIB-19: failure causes are logged once without the user's full ROM path."""
+        folder = self.root / "private"
+        folder.mkdir()
+        path = self.file("private/Secret Disc.rvz", b"RVZ")
+
+        with self.subTest(reason="helper missing"):
+            with (patch.object(RomHasher, "_helper", return_value=None),
+                  self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
+                self.assertEqual(self.hasher.hash(path, 19, self.token),
+                                 HashResult(None, "unavailable"))
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn("required tool is missing", logs.output[0])
+            self.assertIn("RAHasher is not available", logs.output[0])
+            self.assertNotIn(str(path), logs.output[0])
+
+        with self.subTest(reason="dolphin tool missing"):
+            with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+                  patch("trophytracker.library.hashing._which", return_value=None),
+                  patch("trophytracker.library.hashing._run", return_value=None),
+                  self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
+                self.assertEqual(self.hasher.hash(path, 19, self.token),
+                                 HashResult(None, "unavailable"))
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn("required tool is missing", logs.output[0])
+            self.assertIn("dolphin-tool", logs.output[0])
+            self.assertIn("Flatpak", logs.output[0])
+            self.assertNotIn(str(path), logs.output[0])
+
+        with self.subTest(reason="conversion failed or timed out"):
+            outputs = []
+
+            def failed_run(command, env, token, timeout, **kwargs):
+                if "convert" in command:
+                    output = Path(command[command.index("-o") + 1])
+                    outputs.append(output)
+                    output.write_bytes(b"partial")
+                return None
+
+            with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+                  patch("trophytracker.library.hashing._which",
+                        side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+                  patch("trophytracker.library.hashing._run", side_effect=failed_run),
+                  self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
+                self.assertEqual(self.hasher.hash(path, 19, self.token),
+                                 HashResult(None, "unavailable"))
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn("conversion failed or timed out", logs.output[0])
+            self.assertNotIn(str(path), logs.output[0])
+            self.assertTrue(outputs)
+            self.assertFalse(outputs[0].exists())
+            self.assertEqual(list(self.paths.cache("trophytracker-disc-hash").iterdir()), [])
+
+        with self.subTest(reason="not enough space"):
+            with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+                  patch("trophytracker.library.hashing._which",
+                        side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+                  patch.object(RomHasher, "_scratch",
+                               side_effect=OSError(errno.ENOSPC, "No space left")),
+                  patch("trophytracker.library.hashing._run", return_value=None),
+                  self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
+                self.assertEqual(self.hasher.hash(path, 19, self.token),
+                                 HashResult(None, "unavailable"))
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn("not enough space", logs.output[0])
+            self.assertNotIn(str(path), logs.output[0])
+
+        with self.subTest(reason="scratch exhausted during failed conversion"):
+            with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+                  patch("trophytracker.library.hashing._which",
+                        side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+                  patch("trophytracker.library.hashing._run", return_value=None),
+                  patch("trophytracker.library.hashing.shutil.disk_usage",
+                        return_value=SimpleNamespace(total=1024, used=1024, free=0)),
+                  self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
+                self.assertEqual(self.hasher.hash(path, 19, self.token),
+                                 HashResult(None, "unavailable"))
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn("not enough space", logs.output[0])
+            self.assertNotIn(str(path), logs.output[0])
+            self.assertEqual(list(self.paths.cache("trophytracker-disc-hash").iterdir()), [])
+
+        with self.subTest(reason="hashing converted disc failed"):
+            outputs = []
+
+            def hash_failed_run(command, env, token, timeout, **kwargs):
+                if "convert" in command:
+                    output = Path(command[command.index("-o") + 1])
+                    outputs.append(output)
+                    output.write_bytes(b"converted")
+                    return b""
+                return None
+
+            with (patch.object(RomHasher, "_helper", return_value="RAHasher"),
+                  patch("trophytracker.library.hashing._which",
+                        side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+                  patch("trophytracker.library.hashing._run", side_effect=hash_failed_run),
+                  self.assertLogs("trophytracker.library.hashing", level="WARNING") as logs):
+                self.assertEqual(self.hasher.hash(path, 19, self.token),
+                                 HashResult(None, "unavailable"))
+            self.assertEqual(len(logs.records), 1)
+            self.assertIn("hashing the converted disc failed", logs.output[0])
+            self.assertNotIn(str(path), logs.output[0])
+            self.assertTrue(outputs)
+            self.assertFalse(outputs[0].exists())
+            self.assertEqual(list(self.paths.cache("trophytracker-disc-hash").iterdir()), [])
+
+    def test_cancelled_conversion_stops_process_and_removes_iso(self):
+        """LIB-19: cancellation kills the conversion process and cleans temporary files."""
+        path = self.file("Cancel.rvz", b"RVZ")
+        token = Cancellation()
+        outputs = []
+        process = MagicMock()
+        process.pid = 4321
+        process.stdout = None
+        process.poll.return_value = None
+
+        def spawn(command, **kwargs):
+            output = Path(command[command.index("-o") + 1])
+            outputs.append(output)
+            output.write_bytes(b"partial")
+            return process
+
+        def communicate(timeout=None):
+            token.cancel()
+            raise subprocess.TimeoutExpired("dolphin-tool", timeout)
+
+        process.communicate.side_effect = communicate
+        with (patch("trophytracker.library.hashing._which",
+                    side_effect=lambda name, env: name if name == "dolphin-tool" else None),
+              patch("trophytracker.child_process.spawn_child", side_effect=spawn),
+              patch("trophytracker.library.hashing.os.killpg", create=True) as killpg,
+              self.assertRaises(Cancelled)):
+            self.hasher._convert("RAHasher", path, 19, token, self.env)
+        self.assertTrue(killpg.called or process.kill.called)
+        process.wait.assert_called_once()
+        self.assertTrue(outputs)
+        self.assertFalse(outputs[0].exists())
         self.assertEqual(list(self.paths.cache("trophytracker-disc-hash").iterdir()), [])
