@@ -22,6 +22,15 @@ providers, so not using public copies of the earlier code relies on the rules
 in `AGENTS.md`. Models may also have seen public code during training. This
 record documents the process; it is not a legal opinion.
 
+## Files from other sources
+
+- `assets/consoles/`: console icons from
+  [ZXTune System Icons](https://zxtune.com/system-icons), LGPL-3.0, with a
+  notice. Four came with the interface design. The others were downloaded
+  unmodified on 2026-12-25.
+- `docs/design/`: interface design supplied by the maintainer, with the same
+  icons.
+
 ## Files brought from the earlier project
 
 - `assets/branding/`: icons, wordmark and illustration created for TrophyTracker

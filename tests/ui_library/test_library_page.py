@@ -354,7 +354,7 @@ class PlayAndContextTests(LibraryGuiCase):
             menu = self.page.build_context_menu(other_index)
             next(a for a in menu.actions() if a.text() == "Match to game").trigger()
             self.poll(lambda: information.called)
-            self.assertIn("Explore catalog", information.call_args.args[2])
+            self.assertIn("game list in Settings", information.call_args.args[2])
             self.assertIn("Super Nintendo", information.call_args.args[2])
             self.assertEqual(self.page.grid.entries[other_index].game, None)
         self.assertIsNone(self.page._match_dialog)
