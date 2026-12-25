@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QFileDialog, QHBoxLayout, QLineEdit,
     QMessageBox, QVBoxLayout, QWidget,
 )
 
@@ -11,7 +11,7 @@ from ..domain import EmulatorConfig
 from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation
 from ..launch import CoreDiscoveryResult
-from .components import Button, label, text_field
+from .components import Button, field_label, label, text_field
 from .discovery import DiscoveryDialog
 from .path_text import display_path, entered_path
 from .ports import Display, Services, ShellPort
@@ -40,9 +40,6 @@ class EmulatorFields(QWidget):
         layout.setSpacing(6)
         layout.addWidget(label("Emulator", "heading"))
         layout.addWidget(label("Shared by all accounts."))
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignVCenter)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.executable = self._field("Path to the emulator executable", "Executable")
         self.executable.textChanged.connect(self._executable_changed)
         browse = Button("Browse", compact=True)
@@ -51,21 +48,19 @@ class EmulatorFields(QWidget):
         find = Button("Find", compact=True)
         find.setAccessibleName("Find an emulator")
         find.clicked.connect(self._find)
-        executable_label = QLabel("&Executable")
-        executable_label.setBuddy(self.executable)
-        form.addRow(executable_label, self._row(self.executable, browse, find))
+        layout.addWidget(field_label("Executable", self.executable, "E"))
+        layout.addLayout(self._row(self.executable, browse, find))
         self.flatpak_info = label("")
         self.flatpak_info.setWordWrap(True)
         self.flatpak_info.hide()
-        form.addRow(self.flatpak_info)
+        layout.addWidget(self.flatpak_info)
         self.core = self._field("Optional libretro core (DLL on Windows, SO on Linux)", "Core")
         self.core.textChanged.connect(lambda: self._describe_path(self.core))
         core_browse = Button("Browse", compact=True)
         core_browse.setAccessibleName("Browse for a libretro core")
         core_browse.clicked.connect(self._browse_core)
-        core_label = QLabel("C&ore")
-        core_label.setBuddy(self.core)
-        form.addRow(core_label, self._row(self.core, core_browse))
+        layout.addWidget(field_label("Core", self.core, "O"))
+        layout.addLayout(self._row(self.core, core_browse))
         self.core_choices = QComboBox()
         self.core_choices.setAccessibleName("Installed cores")
         self.core_choices.setSizeAdjustPolicy(
@@ -75,14 +70,14 @@ class EmulatorFields(QWidget):
         self.core_choices.addItem("Choose a core…", None)
         self.core_choices.activated.connect(self._choose_core)
         self.core_choices.hide()
-        form.addRow(self.core_choices)
+        layout.addWidget(self.core_choices)
         self.core_status = label("")
         self.core_status.setWordWrap(True)
         self.core_status.hide()
-        form.addRow(self.core_status)
+        layout.addWidget(self.core_status)
         self.arguments = self._field("Optional, e.g. --fullscreen {rom_path}", "Arguments")
-        form.addRow("Ar&guments", self.arguments)
-        layout.addLayout(form)
+        layout.addWidget(field_label("Arguments", self.arguments, "G"))
+        layout.addWidget(self.arguments)
 
     @staticmethod
     def _field(placeholder: str, name: str) -> QLineEdit:

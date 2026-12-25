@@ -5,7 +5,7 @@ from queue import Empty, SimpleQueue
 from time import monotonic
 from typing import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QHBoxLayout, QTabWidget, QVBoxLayout, QWidget
 
 from ..artwork import ArtRequest
@@ -13,15 +13,20 @@ from ..diagnostics import redactor
 from ..domain import Game
 from ..errors import AuthenticationError, RateLimitError, TrackerError
 from ..jobs import Cancellation
+from ..launch.cores import core_display_name
+from ..launch.discovery import emulator_display_name
 from ..sync import ActivityCard, ActivityResult, NowPlayingResult
 from ..ui_shell.components import Button, ElidedLabel, IconTile, Message, Panel, label, progress_bar, wrapped
 from ..ui_shell.console_icons import console_tile
-from .widgets import as_utc, image_slot, scroll_area
+from ..ui_shell.times import as_utc, exact_time, relative_time
+from .widgets import image_slot
 from ..ui_shell.ports import Display, Services, ShellPort
 
 
+_ACTIVITY_PREVIEW = 3
+
+
 class ActivityPanel(Panel):
-    scrolled = Signal(int)
 
     def __init__(self, services: Services, shell: ShellPort,
                  art: Callable) -> None:
@@ -29,9 +34,8 @@ class ActivityPanel(Panel):
         self._sync = services.sync
         self._shell = shell
         self._art = art
-        self.setFixedHeight(278)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 16, 14)
+        layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(5)
         header = QHBoxLayout()
         self._title = label("Recent Activity", "heading")
@@ -42,19 +46,19 @@ class ActivityPanel(Panel):
         self.refresh.clicked.connect(self._request)
         header.addWidget(self.refresh)
         layout.addLayout(header)
-        self._updated_at = wrapped("")
+        self._updated_at = label("")
         layout.addWidget(self._updated_at)
-        content = QWidget()
-        self._rows = QVBoxLayout(content)
+        self._rows = QVBoxLayout()
         self._rows.setContentsMargins(0, 4, 0, 0)
         self._rows.setSpacing(5)
         self._message = Message(icon="↻", tone="gold", inset=True)
         self._rows.addWidget(self._message)
         self._rows.addStretch()
-        self._area = scroll_area(content)
-        self._area.setAccessibleName("Followed-user activity")
-        self._area.verticalScrollBar().valueChanged.connect(self.scrolled)
-        layout.addWidget(self._area, 1)
+        layout.addLayout(self._rows, 1)
+        self._show_all = Button("", variant="quiet", compact=True)
+        self._show_all.setProperty("role", "textAction")
+        self._show_all.clicked.connect(self._expand)
+        layout.addWidget(self._show_all, alignment=Qt.AlignmentFlag.AlignLeft)
         self.reset(shell.display())
 
     def reset(self, display: Display) -> None:
@@ -63,16 +67,40 @@ class ActivityPanel(Panel):
         self._queue: SimpleQueue[ActivityCard] | None = None
         self._pending = False
         self._last_updated: datetime | None = None
+        self._expanded = False
         self.refresh.setEnabled(display.account is not None)
-        self._updated_at.setText("Followed users · Never updated")
+        self._show_updated()
         self._remove_cards()
         if display.account is None:
             self._message.set_message("No account selected", "Choose an account to see followed-user activity.")
         else:
             self._message.set_message("Followed-user activity", "Choose Refresh to check recent activity.")
 
+    def _show_updated(self) -> None:
+        moment = self._last_updated
+        self._updated_at.setText("Followed users · " + (
+            f"Updated {relative_time(moment, datetime.now(UTC))}" if moment else "Never updated"))
+        exact = f"Updated {exact_time(moment)}" if moment else ""
+        error = redactor.redact(self._previous.error or "") if self._previous else ""
+        self._updated_at.setToolTip("\n".join(filter(None, (exact, error))))
+        self._updated_at.setAccessibleDescription(exact)
+
+    def _expand(self) -> None:
+        self._expanded = not self._expanded
+        self._show_cards(self._previous.cards if self._previous else ())
+
+    def _show_cards(self, cards: tuple[ActivityCard, ...]) -> None:
+        self._remove_cards()
+        for card in cards if self._expanded else cards[:_ACTIVITY_PREVIEW]:
+            self._add_card(card)
+        self._show_all.setText("Show less" if self._expanded else f"Show all ({len(cards)})")
+        self._show_all.setAccessibleName("Show less followed-user activity" if self._expanded
+                                         else f"Show all {len(cards)} followed users")
+        self._show_all.setVisible(len(cards) > _ACTIVITY_PREVIEW)
+
     def drain(self) -> None:
         """Publish cards from the active request without scheduling a fetch."""
+        self._show_updated()
         if self._queue is not None:
             while True:
                 try:
@@ -80,7 +108,8 @@ class ActivityPanel(Panel):
                 except Empty:
                     break
                 self._message.hide()
-                self._add_card(card)
+                if self._rows.count() - 2 < _ACTIVITY_PREVIEW:
+                    self._add_card(card)
 
     def _request(self) -> None:
         account = self._display.account
@@ -124,15 +153,8 @@ class ActivityPanel(Panel):
             self._previous = replace(result, cards=cards)
             if not result.failed:
                 self._last_updated = result.checked_at
-            stamp = (as_utc(self._last_updated).strftime("Updated %Y-%m-%d %H:%M UTC")
-                     if self._last_updated else "Never updated")
-            self._updated_at.setText(f"Followed users · {stamp}")
-            self._updated_at.setToolTip(redactor.redact(result.error or ""))
-            position = self._area.verticalScrollBar().value()
-            self._remove_cards()
-            for card in cards:
-                self._add_card(card)
-            self._area.verticalScrollBar().setValue(position)
+            self._show_updated()
+            self._show_cards(cards)
             if result.rate_limited:
                 self._message.set_message("RetroAchievements rate limit",
                                           redactor.redact(result.error or "Try again later."))
@@ -161,29 +183,29 @@ class ActivityPanel(Panel):
             widget.hide()
             widget.setParent(None)
             widget.deleteLater()
+        self._show_all.hide()
 
     def _add_card(self, card: ActivityCard) -> None:
         panel = QWidget()
         body = QHBoxLayout(panel)
         body.setContentsMargins(0, 4, 0, 4)
         body.setSpacing(9)
-        avatar = image_slot(36)
+        avatar = image_slot(36, card.username[:1].upper())
         body.addWidget(avatar, alignment=Qt.AlignmentFlag.AlignTop)
         if card.avatar:
             self._art(avatar, ArtRequest("avatar", 36, fragment=card.avatar, username=card.username))
         column = QVBoxLayout()
-        column.setSpacing(2)
-        column.addWidget(ElidedLabel(card.username, "strong"))
+        column.setSpacing(1)
+        heading = QHBoxLayout()
+        heading.addWidget(ElidedLabel(card.username, "strong"), 1)
         if card.last_seen:
-            column.addWidget(label(as_utc(card.last_seen).strftime("%Y-%m-%d %H:%M"), "caption"))
+            seen = label(relative_time(card.last_seen, datetime.now(UTC)), "caption")
+            seen.setToolTip(exact_time(card.last_seen))
+            seen.setAccessibleDescription(exact_time(card.last_seen))
+            heading.addWidget(seen)
+        column.addLayout(heading)
         if card.game_title:
-            game = QHBoxLayout()
-            icon = image_slot(24)
-            game.addWidget(icon)
-            game.addWidget(ElidedLabel(" · ".join(filter(None, (card.game_title, card.console_name))), "secondary"), 1)
-            column.addLayout(game)
-            if card.game_icon:
-                self._art(icon, ArtRequest("activity", 24, fragment=card.game_icon))
+            column.addWidget(ElidedLabel(" · ".join(filter(None, (card.game_title, card.console_name))), "secondary"))
         details = []
         if card.game_id is not None and card.earned is not None and card.total is not None:
             details.append(f"{card.earned}/{card.total} achievements")
@@ -198,6 +220,9 @@ class ActivityPanel(Panel):
         self._rows.insertWidget(self._rows.count() - 1, panel)
 
 
+_COVER = 90
+
+
 class NowPlayingPanel(Panel):
     def __init__(self, services: Services, shell: ShellPort, available: Callable[[], bool],
                  updated: Callable[[], None], art: Callable) -> None:
@@ -209,10 +234,17 @@ class NowPlayingPanel(Panel):
         self._art = art
         self._cover_game: Game | None = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
-        layout.setSpacing(7)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
         header = QHBoxLayout()
-        header.addWidget(label("Now Playing", "heading"), 1)
+        header.setSpacing(8)
+        self._live = label("●", "presence")
+        self._live.setAccessibleName("Running now")
+        header.addWidget(self._live)
+        header.addWidget(label("Now Playing", "heading"))
+        self._session = label("")
+        header.addWidget(self._session)
+        header.addStretch()
         self._refresh = Button("Refresh progress", variant="quiet", compact=True)
         self._refresh.setProperty("role", "textAction")
         self._refresh.clicked.connect(lambda: self.tick(force=True))
@@ -220,22 +252,24 @@ class NowPlayingPanel(Panel):
         layout.addLayout(header)
         self._hero = QHBoxLayout()
         self._hero.setSpacing(12)
-        self._cover = IconTile("♪", 78)
+        self._cover = IconTile("♪", _COVER)
         self._hero.addWidget(self._cover, alignment=Qt.AlignmentFlag.AlignTop)
         identity = QVBoxLayout()
-        identity.setSpacing(3)
-        self._title = wrapped("", "heading")
-        self._session = label("")
-        self._presence = wrapped("", "presence")
-        for widget in (self._title, self._session, self._presence):
+        identity.setSpacing(4)
+        self._title = wrapped("", "gameTitle")
+        self._system = wrapped("")
+        self._presence = wrapped("", "inset")
+        for widget in (self._title, self._system, self._presence):
             identity.addWidget(widget)
+        identity.addStretch()
         self._hero.addLayout(identity, 1)
         layout.addLayout(self._hero)
-        self._counts = wrapped("")
+        self._counts = label("")
         self._progress = progress_bar("Now Playing progress")
         self._points = wrapped("")
         self._notice = wrapped("", "presence")
         self._status = wrapped("", "caption")
+        self._status.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self._tabs = QTabWidget()
         self._tabs.setAccessibleName("Now Playing achievements")
         self._tabs.setFixedHeight(168)
@@ -246,11 +280,10 @@ class NowPlayingPanel(Panel):
             self._tabs.addTab(view, name)
 
         summary = QHBoxLayout()
-        progress = QVBoxLayout()
-        progress.setSpacing(4)
-        progress.addWidget(self._counts)
-        progress.addWidget(self._progress)
-        summary.addLayout(progress, 1)
+        summary.setSpacing(14)
+        self._progress.setMinimumWidth(56)
+        summary.addWidget(self._progress, 1)
+        summary.addWidget(self._counts)
         self._details = Button("View achievements", variant="primary")
         self._details.setCheckable(True)
         self._details.toggled.connect(self._toggle_details)
@@ -297,23 +330,23 @@ class NowPlayingPanel(Panel):
         sync, launch = self._services.sync, self._services.launch
         display = self._display
 
-        def work(token: Cancellation) -> tuple[NowPlayingResult, Game | None, datetime | None]:
+        def work(token: Cancellation) -> tuple[NowPlayingResult, Game | None, datetime | None, str]:
             token.check()
             local = launch.session(account.id)
             result = sync.now_playing(account.id, token, local=local, previous=previous)
             game = self._services.foundation.catalog.game(result.game_id) if result.game_id is not None else None
             started = (local.started_at if result.source == "local" and local is not None
                        and local.game_id == result.game_id else None)
-            return result, game, started
+            return result, game, started, self._describe_system(game, local=started is not None)
 
-        def done(payload: tuple[NowPlayingResult, Game | None, datetime | None]) -> None:
+        def done(payload: tuple[NowPlayingResult, Game | None, datetime | None, str]) -> None:
             if not display.matches(self._display):
                 return
-            result, game, started = payload
+            result, game, started, system = payload
             self._pending = False
             self._previous = result
             self._due = monotonic() + result.retry_seconds
-            self._render(result, game, started)
+            self._render(result, game, started, system)
             if result.achievements and result.retry_seconds == 60:
                 self._updated()
             if self._queued:
@@ -330,15 +363,28 @@ class NowPlayingPanel(Panel):
             if not isinstance(error, (RateLimitError, AuthenticationError)):
                 message += f" Retrying in {retry // 60} minutes."
             done((replace(base, retry_seconds=retry, notice=message, new_unlocks=()),
-                  self._cover_game, None))
+                  self._cover_game, self._started, self._system.text()))
 
         try:
             self._shell.submit(work, done, failed, display=self._display)
         except TrackerError as error:
             failed(error)
 
+    def _describe_system(self, game: Game | None, *, local: bool) -> str:
+        if game is None:
+            return ""
+        foundation = self._services.foundation
+        parts = [foundation.catalog.console_name(game.console_id)]
+        config = next((item for item in foundation.emulators.all()
+                       if item.console_id == game.console_id), None) if local else None
+        if config is not None:
+            emulator = emulator_display_name(config.executable, config.flatpak_id)
+            parts.append(f"{emulator} ({core_display_name(config.core)})" if config.core else emulator)
+        return " · ".join(parts)
+
     def _render(self, result: NowPlayingResult | None, game: Game | None = None,
-                started: datetime | None = None) -> None:
+                started: datetime | None = None, system: str = "") -> None:
+        self._started = started
         self._refresh.setEnabled(self._display.account is not None and not self._pending)
         self._status.clear()
         self._message.hide()
@@ -347,26 +393,28 @@ class NowPlayingPanel(Panel):
         if self._display.account:
             title = "Check current game" if result is None else "No active game detected"
         if active:
-            prefix = "Playing" if result.source == "local" else "Recent RA activity"
-            title = f"{prefix}: {result.title or 'Unknown game'}"
+            title = result.title or "Unknown game"
         self._title.setText(title)
         if game != self._cover_game:
             self._cover_game = game
             self._hero.takeAt(0)
             self._cover.hide()
             self._cover.deleteLater()
-            self._cover = console_tile(game.console_id, "", 78) if game is not None else IconTile("♪", 78)
+            self._cover = console_tile(game.console_id, "", _COVER) if game is not None else IconTile("♪", _COVER)
             self._hero.insertWidget(0, self._cover, alignment=Qt.AlignmentFlag.AlignTop)
             if game is not None:
-                self._art(self._cover, ArtRequest("game", 78, game=game))
+                self._art(self._cover, ArtRequest("game", _COVER, game=game))
         self._cover.setVisible(active)
-        duration = ""
-        if started is not None and result is not None:
+        self._live.setVisible(active and result.source == "local")
+        duration = "· Recent RA activity" if active and result.source == "remote" else ""
+        if active and started is not None:
             minutes = max(0, int((as_utc(result.checked_at) - as_utc(started)).total_seconds() // 60))
             hours, minutes = divmod(minutes, 60)
-            duration = f"Session · {hours}h {minutes:02}m" if hours else f"Session · {minutes} min"
+            duration = f"· session {hours} h {minutes:02} min" if hours else f"· session {minutes} min"
         self._session.setText(duration)
         self._session.setVisible(bool(duration))
+        self._system.setText(system if active else "")
+        self._system.setVisible(bool(self._system.text()))
         self._presence.setText((result.presence or "") if active else "")
         self._presence.setVisible(bool(self._presence.text()))
         self._notice.setText("New unlocks: " + ", ".join(result.new_unlocks[:3])
@@ -393,7 +441,13 @@ class NowPlayingPanel(Panel):
         locked = [item for item in achievements if item.earned_at is None]
         counts = (f"{len(earned)}/{len(achievements)} achievements · "
                   f"{100 * len(earned) / len(achievements):.1f}% unlocked")
-        self._counts.setText(counts)
+        short = f"{len(earned)}/{len(achievements)}"
+        if started is not None:
+            recent = sum(as_utc(item.earned_at) >= as_utc(started) for item in earned)
+            short += f" · {recent} this session"
+        self._counts.setText(short)
+        self._counts.setToolTip(counts)
+        self._counts.setAccessibleName(counts)
         self._progress.setRange(0, len(achievements))
         self._progress.setValue(len(earned))
         self._progress.setAccessibleName(f"Combined, {counts}")

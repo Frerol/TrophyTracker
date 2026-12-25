@@ -1,10 +1,11 @@
 """Baseline Home and Awards GUI requirements using only temporary local data."""
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel
+from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QScrollArea
 
 from tests.support import FoundationTest, NOW
 from trophytracker.artwork import ArtRequest, ArtworkImage
@@ -17,8 +18,12 @@ from trophytracker.launch import LocalSession, MissingEmulatorError, MissingRomE
 from trophytracker.library import Library
 from trophytracker.sync import ActivityCard, ActivityResult, LiveAchievement, NowPlayingResult
 from trophytracker.ui_home import create_awards, create_home
-from trophytracker.ui_home.home import _freshness
+from trophytracker.ui_home.home import _award_style, _freshness
 from trophytracker.ui_shell.ports import Display, GameRoute, Page, Services
+from trophytracker.ui_shell.theme import apply_theme
+from trophytracker.ui_shell.times import exact_time, relative_time
+
+ASSETS = Path(__file__).resolve().parents[2] / "assets"
 
 
 class Explorer(Page):
@@ -125,7 +130,7 @@ class PagesTest(FoundationTest):
         """GUI-HOME-1/4/11/14, GUI-STATE-1 and GUI-STATE-3."""
         self.assertEqual(self.home._fresh.text(), "No account selected")
         self.assertFalse(self.home._sync_button.isEnabled())
-        self.assertIn("Choose an account in the sidebar to see your library.", self.labels(self.home))
+        self.assertIn("Choose or add an account to see your library.", self.labels(self.home))
         self.assertIn("Select an account to track achievements", self.labels(self.home))
         self.assertEqual(_freshness(None, NOW), "Never synced")
         for seconds, expected in [(59, "just now"), (60, "1 min ago"), (3599, "59 min ago"),
@@ -141,8 +146,7 @@ class PagesTest(FoundationTest):
         self.home.refresh()
         self.shell.drain()
         self.assertEqual([card.accessibleName().split(", ", 1)[1] for card in self.home._metrics],
-                         ["12,480", "41,200", "7", "3"])
-        self.assertEqual(self.home._metrics[-1].toolTip(), "Average completion: 63.2%")
+                         ["12,480, Hardcore", "41,200, Weighted by rarity", "7", "3, 63.2% average completion"])
         self.home.resize(804, 720)
         self.home.show()
         self.qt.processEvents()
@@ -279,10 +283,10 @@ class PagesTest(FoundationTest):
         result = work(token)
         panel.drain()
         self.assertIn("Friend", self.labels(panel))
-        self.assertIn("2026-12-23 12:00", self.labels(panel))
+        self.assertIn("2026-12-23 12:00 UTC", [item.toolTip() for item in panel.findChildren(QLabel)])
         self.assertIn("2/10 achievements · Played 1h05m", self.labels(panel))
         done(result)
-        self.assertIn("Updated 2026-12-23 12:00 UTC", panel._updated_at.text())
+        self.assertIn("Updated 2026-12-23 12:00 UTC", panel._updated_at.toolTip())
         panel.drain()
         self.assertEqual(self.shell.dispatch, [])
         self.sync.activity.side_effect = RequestError("Offline")
@@ -290,7 +294,7 @@ class PagesTest(FoundationTest):
         self.shell.drain()
         self.assertIn("Unable to refresh", panel._message.title.text())
         self.assertIn("Friend", self.labels(panel))
-        self.assertIn("Updated 2026-12-23 12:00 UTC", panel._updated_at.text())
+        self.assertIn("Updated 2026-12-23 12:00 UTC", panel._updated_at.toolTip())
         panel.refresh.click()
         _, stale, _, _, _ = self.shell.dispatch.pop()
         self.display(self.add_account("Bob"))
@@ -309,8 +313,9 @@ class PagesTest(FoundationTest):
         self.assertFalse(self.home._now._refresh.isEnabled())
         self.shell.drain()
         panel = self.home._now
-        self.assertIn("Playing: Playing game", self.labels(panel))
-        self.assertIn("2/3 achievements · 66.7% unlocked", self.labels(panel))
+        self.assertIn("Playing game", self.labels(panel))
+        self.assertIn("2/3", self.labels(panel))
+        self.assertEqual(panel._counts.accessibleName(), "2/3 achievements · 66.7% unlocked")
         self.assertTrue(panel._tabs.isHidden())
         panel._details.click()
         self.assertIn("15/30 points · 1 hardcore unlocked · 10 hardcore points", self.labels(panel))
@@ -338,13 +343,85 @@ class PagesTest(FoundationTest):
         self.home.set_visible(True)
         self.shell.drain()
         panel = self.home._now
-        self.assertIn("Session · 42 min", self.labels(panel))
+        self.assertIn("· session 42 min", self.labels(panel))
+        self.assertFalse(panel._live.isHidden())
 
         self.sync.now_playing.return_value = NowPlayingResult("remote", 11, "Remote game", None, (), NOW)
         panel._refresh.click()
         self.shell.drain()
-        self.assertTrue(panel._session.isHidden())
-        self.assertIn("Recent RA activity: Remote game", self.labels(panel))
+        self.assertTrue(panel._live.isHidden())
+        self.assertEqual(panel._session.text(), "· Recent RA activity")
+        self.assertIn("Remote game", self.labels(panel))
+
+    def test_long_panels_expand_in_place(self):
+        """PLAN-LOOK-3 and GUI-HOME-8/12: previews are short and nothing is unreachable."""
+        self.app.catalog.save_consoles((Console(1, "Mega Drive"),))
+        self.app.catalog.save_games(tuple(Game(i, 1, f"Game {i}") for i in range(10, 18)))
+        for i in range(10, 18):
+            self.indexed(f"{i}.rom", i)
+        self.display(self.account_id)
+        self.home.refresh()
+        self.shell.drain()
+        self.assertEqual(self.home._continue_rows.count(), 5)
+        self.assertEqual(self.home._all_games.text(), "Show all (8)")
+        self.home._all_games.click()
+        self.assertEqual(self.home._continue_rows.count(), 8)
+        self.home._all_games.click()
+        self.assertEqual(self.home._continue_rows.count(), 5)
+
+        cards = tuple(ActivityCard(f"User {i}", last_seen=NOW, game_id=None, game_title=None, console_name=None,
+                                   earned=None, total=None, played_seconds=None, presence=None)
+                      for i in range(5))
+        panel = self.home._activity
+        self.sync.activity.side_effect = None
+        self.sync.activity.return_value = ActivityResult(cards, NOW, False, False, 180)
+        self.home.set_visible(True)
+        panel.refresh.click()
+        self.shell.drain()
+        self.assertNotIn("User 4", self.labels(panel))
+        panel._show_all.click()
+        self.assertIn("User 4", self.labels(panel))
+        self.display()
+        self.assertTrue(panel._show_all.isHidden())
+
+    def test_dashboard_fits_the_minimum_window(self):
+        """PLAN-LOOK-3: the dashboard is not cut off beside the sidebar at 1024 px."""
+        self.sync.now_playing.return_value = NowPlayingResult(
+            "local", 10, "Playing game", "At home",
+            tuple(LiveAchievement(Achievement(i, 10, "A", "", 1), NOW, True) for i in range(100)), NOW)
+        self.launch.session.return_value = LocalSession(
+            self.account_id, 1, 10, "Playing game", NOW - timedelta(minutes=42), 7)
+        awards = tuple(Award(f"Winter Marathon {i}", kind="Mastery/Completion") for i in range(4))
+        self.app.progress.save_profile(self.account_id, ProfileStats(points=1_234_567, synced_at=NOW), (), awards)
+        self.addCleanup(self.qt.setStyleSheet, self.qt.styleSheet())
+        apply_theme(self.qt, ASSETS)
+        self.home.resize(804, 720)
+        self.home.show()
+        self.display(self.account_id)
+        self.home.set_visible(True)
+        self.home.refresh()
+        self.shell.drain()
+        for _ in range(5):
+            self.qt.processEvents()
+        areas = [area for area in self.home.findChildren(QScrollArea) if area.isVisible()]
+        self.assertTrue(areas)
+        for area in areas:
+            self.assertLessEqual(area.widget().width(), area.viewport().width())
+
+    def test_award_tiles_name_the_reported_kind(self):
+        """PLAN-LOOK-3: award colours have text and never invent a tier."""
+        self.assertEqual(_award_style(Award("A", event=True)), ("badgeTurquoise", "Event"))
+        self.assertEqual(_award_style(Award("B", kind="Mastery/Completion")), ("badgeGold", "Mastery"))
+        self.assertEqual(_award_style(Award("C", kind="Game Beaten")), ("badgeSilver", "Game beaten"))
+        self.assertEqual(_award_style(Award("D", kind="Patreon Supporter")), ("badgeBronze", "Patreon Supporter"))
+
+    def test_relative_times(self):
+        """GUI-HOME-12: brief dates keep an exact UTC time."""
+        for age, expected in ((timedelta(seconds=-5), "just now"), (timedelta(minutes=5), "5 min ago"),
+                              (timedelta(hours=3), "3 h ago"), (timedelta(days=1), "yesterday"),
+                              (timedelta(days=6), "6 days ago"), (timedelta(days=7), "2026-12-16")):
+            self.assertEqual(relative_time(NOW - age, NOW), expected)
+        self.assertEqual(exact_time(NOW.astimezone(timezone(timedelta(hours=-3)))), "2026-12-23 12:00 UTC")
 
     def test_awards_counts_new_progress_and_mark_read(self):
         """PLAN-NET-4, GUI-HOME-17, GUI-AWD-1/2/3/4/5 and GUI-SHELL-7."""

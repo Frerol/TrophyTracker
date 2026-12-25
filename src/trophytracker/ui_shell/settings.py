@@ -3,11 +3,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QScrollArea,
+    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..diagnostics import redactor
@@ -16,7 +16,8 @@ from ..errors import Cancelled, TrackerError
 from ..jobs import JobSnapshot
 from ..transfer.restore import validate_restore_source
 from .components import (
-    Button, EditorDialog, FlowLayout, Message, Panel, avatar_pixmap, divider, label, tab_bar, text_field, wrapped,
+    Button, EditorDialog, ElidedLabel, Message, Panel, avatar_pixmap, divider, field_label, label,
+    tab_bar, text_field, wrapped,
 )
 from .systems_page import SystemsPage
 from .sync_settings import SyncSettings
@@ -35,6 +36,7 @@ class Settings(Page):
         self._accounts_request = 0
         self._restore: Callable[[Path], None] | None = None
         self._vault_retry_pending = False
+        self._avatar_account: int | None = None
         self.setProperty("role", "page")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -117,11 +119,8 @@ class Settings(Page):
         self.username = text_field("Username")
         self.key = text_field("Web API key")
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
-        for title, field in (("&Username", self.username), ("Web API &key", self.key)):
-            caption = label(title)
-            caption.setTextFormat(Qt.TextFormat.AutoText)
-            caption.setBuddy(field)
-            layout.addWidget(caption)
+        for title, field in (("Username", self.username), ("Web API key", self.key)):
+            layout.addWidget(field_label(title, field, "U" if field is self.username else "K"))
             layout.addWidget(field)
         self._credential_message = Message(inset=True, tone="danger")
         layout.addWidget(self._credential_message)
@@ -159,28 +158,35 @@ class Settings(Page):
         self.add_account.clicked.connect(self._open_account_form)
         account_heading.addWidget(self.add_account)
         layout.addLayout(account_heading)
-        self.accounts = QListWidget()
-        self.accounts.setProperty("role", "accountList")
-        self.accounts.setAccessibleName("Saved accounts")
-        self.accounts.setIconSize(QSize(30, 30))
-        self.accounts.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.accounts.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.accounts.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.accounts.setFixedHeight(44)
-        self.accounts.currentItemChanged.connect(lambda *_: self._update_account_actions())
-        layout.addWidget(self.accounts)
+        self.displayed = QWidget()
+        displayed = QHBoxLayout(self.displayed)
+        displayed.setContentsMargins(0, 0, 0, 0)
+        displayed.setSpacing(14)
+        self._avatar = QLabel()
+        self._avatar.setFixedSize(64, 64)
+        displayed.addWidget(self._avatar)
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        names.addStretch()
+        self._displayed_name = ElidedLabel("", "heading")
+        names.addWidget(self._displayed_name)
+        names.addWidget(label("Displayed account"))
+        names.addStretch()
+        displayed.addLayout(names, 1)
+        self.sign_out = Button("Sign out", compact=True)
+        self.sign_out.clicked.connect(self._sign_out)
+        displayed.addWidget(self.sign_out)
+        self._displayed_remove = QHBoxLayout()
+        displayed.addLayout(self._displayed_remove)
+        layout.addWidget(self.displayed)
+        self.displayed.hide()
+        self._others = QVBoxLayout()
+        self._others.setSpacing(8)
+        layout.addLayout(self._others)
         self._accounts_empty = Message("No saved accounts", "Add an account to sync your profile.", icon="+", inset=True)
         layout.addWidget(self._accounts_empty)
-        actions = FlowLayout()
-        self.activate = Button("Display Selected Account", compact=True)
-        self.sign_out = Button("Sign out", compact=True)
-        self.remove = Button("Remove Selected", variant="danger", compact=True)
-        self.activate.clicked.connect(self._activate)
-        self.sign_out.clicked.connect(self._sign_out)
-        self.remove.clicked.connect(self._remove)
-        for button in (self.activate, self.sign_out, self.remove):
-            actions.addWidget(button)
-        layout.addLayout(actions)
+        self.saved_accounts: tuple[Account, ...] = ()
+        self.account_actions: dict[tuple[str, int], Button] = {}
         self.account_status = wrapped("")
         self.account_status.hide()
         layout.addWidget(self.account_status)
@@ -197,11 +203,15 @@ class Settings(Page):
         help_card = Panel()
         help_layout = QVBoxLayout(help_card)
         help_layout.setContentsMargins(18, 16, 18, 18)
-        help_layout.setSpacing(10)
+        help_layout.setSpacing(12)
         help_layout.addWidget(label("Find your Web API key", "heading"))
-        help_layout.addWidget(wrapped("1. Sign in on RetroAchievements.\n"
-                                      "2. Open your account settings.\n"
-                                      "3. Copy the Web API key into Add account."))
+        for step in ("1. Sign in on RetroAchievements.", "2. Open your account settings.",
+                     "3. Copy the Web API key into Add account."):
+            help_layout.addWidget(wrapped(step, "body"))
+        help_layout.addWidget(wrapped(
+            "The key gives access to your account data. TrophyTracker keeps it in the credential vault of "
+            "your operating system. If the vault is unavailable, the key stays in the local database and "
+            "local backups can contain it. Portable exports never contain it."))
         site = Button("Open RetroAchievements")
         site.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://retroachievements.org/")))
         help_layout.addWidget(site, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -217,18 +227,20 @@ class Settings(Page):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
         for title, description, action in (
-            ("Create local backup", "Save database records in a private local copy. "
-             "Covers you chose are not included.", self._backup),
-            ("Restore backup", "Choose a backup and confirm replacement of the current database. "
-             "Covers you chose are not included.", self._restore_backup),
-            ("Export portable database", "Create a portable copy of your data with API keys removed.", self._export),
-            ("Import legacy data", "Copy supported data from an earlier installation.", self._import),
+            ("Create local backup", "Saves your accounts, systems, library, progress and lists in a private file "
+             "on this computer. Covers you chose are not included.", self._backup),
+            ("Restore backup", "Replaces the current data with a backup, after asking for confirmation and "
+             "making a safety copy. Covers you chose are not included.", self._restore_backup),
+            ("Export portable database", "Creates a single file with your data to take to another computer. "
+             "API keys are removed.", self._export),
+            ("Import legacy data", "Copies the supported data of an earlier TrophyTracker installation.", self._import),
         ):
             panel = Panel()
             row = QHBoxLayout(panel)
-            row.setContentsMargins(18, 16, 18, 16)
+            row.setContentsMargins(18, 18, 18, 18)
             row.setSpacing(20)
             button = Button(title, variant="primary" if action == self._backup else "secondary")
+            button.setFixedWidth(300)
             button.clicked.connect(action)
             row.addWidget(button)
             row.addWidget(wrapped(description), 1)
@@ -270,30 +282,62 @@ class Settings(Page):
         def complete(accounts: tuple[Account, ...]) -> None:
             if revision != self._accounts_request:
                 return
-            current = self.accounts.currentItem()
-            selected = current.data(Qt.ItemDataRole.UserRole) if current else None
-            self.accounts.clear()
-            self.accounts.setVisible(bool(accounts))
-            self._accounts_empty.setVisible(not accounts)
-            scale = self.accounts.devicePixelRatioF()
-            for account in accounts:
-                prefix = "Displayed · " if account.active else ""
-                avatar = QIcon(avatar_pixmap(account.username, scale, size=30))
-                item = QListWidgetItem(avatar, f"{prefix}{account.username}")
-                item.setData(Qt.ItemDataRole.UserRole, account.id)
-                item.setData(Qt.ItemDataRole.UserRole + 1, account.username)
-                item.setData(Qt.ItemDataRole.AccessibleTextRole, item.text())
-                item.setToolTip(item.text())
-                item.setSizeHint(item.sizeHint().expandedTo(self.accounts.fontMetrics().size(0, "M") + QSize(0, 24)))
-                self.accounts.addItem(item)
-                if account.id == selected:
-                    self.accounts.setCurrentItem(item)
-            row_height = self.accounts.sizeHintForRow(0) if accounts else 0
-            self.accounts.setFixedHeight(max(44, row_height * len(accounts) + 5))
-            self._update_account_actions()
+            self.saved_accounts = accounts
+            self._render_accounts()
             self._show_fallback_notice(accounts, retried=retried)
 
         self._shell.submit(lambda token: all_accounts(), complete, self._warn)
+
+    def _render_accounts(self) -> None:
+        self.account_actions.clear()
+        for layout in (self._others, self._displayed_remove):
+            while layout.count():
+                widget = layout.takeAt(0).widget()
+                widget.hide()
+                widget.deleteLater()
+        self._accounts_empty.setVisible(not self.saved_accounts)
+        self.displayed.hide()
+        for account in self.saved_accounts:
+            remove = Button("Remove", variant="danger", compact=True)
+            remove.setAccessibleName(f"Remove {account.username}")
+            remove.clicked.connect(lambda _, item=account: self._remove(item))
+            self.account_actions["remove", account.id] = remove
+            if account.active:
+                self._displayed_name.set_full_text(account.username)
+                self._displayed_remove.addWidget(remove)
+                self.displayed.show()
+                if self._avatar_account != account.id:
+                    self._draw_avatar(account.username, None)
+                continue
+            row = QWidget()
+            column = QVBoxLayout(row)
+            column.setContentsMargins(0, 0, 0, 0)
+            column.setSpacing(8)
+            column.addWidget(divider())
+            line = QHBoxLayout()
+            line.setSpacing(10)
+            picture = QLabel()
+            picture.setPixmap(avatar_pixmap(account.username, self.devicePixelRatioF(), size=32))
+            line.addWidget(picture)
+            line.addWidget(ElidedLabel(account.username, "strong"), 1)
+            show = Button("Display", compact=True)
+            show.setAccessibleName(f"Display {account.username}")
+            show.clicked.connect(lambda _, item=account: self._activate(item))
+            self.account_actions["display", account.id] = show
+            line.addWidget(show)
+            line.addWidget(remove)
+            column.addLayout(line)
+            self._others.addWidget(row)
+        self._update_account_actions()
+
+    def _draw_avatar(self, username: str, image: QImage | None) -> None:
+        self._avatar.setPixmap(avatar_pixmap(username, self._avatar.devicePixelRatioF(), size=64, image=image))
+
+    def set_avatar(self, image: QImage | None) -> None:
+        """Show the picture the window loaded for the displayed account."""
+        account = self._shell.display().account
+        self._avatar_account = account.id if account else None
+        self._draw_avatar(account.username if account else "", image)
 
     def _show_fallback_notice(self, accounts: tuple[Account, ...], *, retried: bool) -> None:
         affected = [account for account in accounts if account.key_in_fallback]
@@ -371,9 +415,8 @@ class Settings(Page):
 
     def _update_account_actions(self) -> None:
         pending = self._account_pending
-        selected = self.accounts.currentItem() is not None
-        self.activate.setEnabled(selected and not pending)
-        self.remove.setEnabled(selected and not pending)
+        for button in self.account_actions.values():
+            button.setEnabled(not pending)
         self.sign_out.setEnabled(self._shell.display().account is not None and not pending)
         for button in (self.add_account, self.save_account, self._cancel_account, self.retry_vault):
             button.setEnabled(not pending)
@@ -411,7 +454,7 @@ class Settings(Page):
             self.username.clear()
             self.key.clear()
             self._account_dialog.accept()
-            self.account_status.setText("Account saved. Select it to display its profile.")
+            self.account_status.setText("Account saved. Choose Display to see its profile.")
             self.account_status.show()
             self._accounts_changed()
 
@@ -421,18 +464,7 @@ class Settings(Page):
 
         self._shell.submit(lambda token: save(username, key, activate=False), complete, failed)
 
-    def _selected_account(self) -> tuple[int, str] | None:
-        item = self.accounts.currentItem()
-        if item is None:
-            QMessageBox.information(self, "Accounts", "Select a saved account first.")
-            return None
-        return item.data(Qt.ItemDataRole.UserRole), item.data(Qt.ItemDataRole.UserRole + 1)
-
-    def _activate(self) -> None:
-        selected = self._selected_account()
-        if selected is None:
-            return
-        account_id, _ = selected
+    def _activate(self, account: Account) -> None:
         activate = self._services.foundation.accounts.activate
         self._set_account_pending(True)
 
@@ -440,13 +472,10 @@ class Settings(Page):
             self._set_account_pending(False)
             self._accounts_changed()
 
-        self._shell.submit(lambda token: activate(account_id), complete, self._account_failed)
+        self._shell.submit(lambda token: activate(account.id), complete, self._account_failed)
 
-    def _remove(self) -> None:
-        selected = self._selected_account()
-        if selected is None:
-            return
-        account_id, name = selected
+    def _remove(self, account: Account) -> None:
+        account_id, name = account.id, account.username
         accounts = self._services.foundation.accounts
         self._set_account_pending(True)
 

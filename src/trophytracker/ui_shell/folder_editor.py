@@ -1,12 +1,11 @@
 """A shared modal for choosing one ROM folder for a known console."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..errors import ValidationError
 from ..roms import normalize_path
-from .components import Button, EditorDialog, Message, label, text_field, wrapped
+from .components import Button, EditorDialog, Message, field_label, label, text_field, wrapped
 from .path_text import display_path, entered_path
 
 
@@ -22,7 +21,7 @@ class FolderEditor(EditorDialog):
         self.setMinimumWidth(520)
         self.resize(560, 1)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setContentsMargins(24, 22, 24, 24)
         layout.setSpacing(10)
         layout.addWidget(label(title, "dialogTitle"))
         layout.addWidget(wrapped("Choose where this console’s ROMs are stored. Scans index the files in place."))
@@ -31,17 +30,14 @@ class FolderEditor(EditorDialog):
         if path is not None:
             self.path.setText(display_path(path, home))
         self.path.textChanged.connect(self._path_changed)
-        caption = label("&Path")
-        caption.setTextFormat(Qt.TextFormat.AutoText)
-        caption.setBuddy(self.path)
-        layout.addWidget(caption)
+        layout.addWidget(field_label("Path", self.path, "P"))
         row = QHBoxLayout()
         row.addWidget(self.path, 1)
         self.browse = Button("Browse")
         self.browse.clicked.connect(self._browse)
         row.addWidget(self.browse)
         layout.addLayout(row)
-        layout.addWidget(label("Console", "caption"))
+        layout.addWidget(label("Console"))
         layout.addWidget(wrapped(console, "strong"))
         self.message = Message(inset=True, tone="danger")
         layout.addWidget(self.message)

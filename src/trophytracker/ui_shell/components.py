@@ -1,8 +1,8 @@
 """Reusable semantic controls for pages, cards and dialogs."""
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
-    QColor, QFocusEvent, QFont, QHideEvent, QImage, QKeyEvent, QMouseEvent, QPainter,
-    QPainterPath, QPaintEvent, QPen, QPixmap, QResizeEvent, QShowEvent,
+    QColor, QFocusEvent, QFont, QHideEvent, QImage, QKeyEvent, QKeySequence, QMouseEvent,
+    QPainter, QPainterPath, QPaintEvent, QPen, QPixmap, QResizeEvent, QShortcut, QShowEvent,
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QLineEdit, QProgressBar,
@@ -51,6 +51,32 @@ class ElidedLabel(QLabel):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._elide()
+
+
+def field_label(text: str, field: QWidget, key: str) -> QLabel:
+    """Label a field above it; Alt+key focuses the field without underlining a letter."""
+    item = label(text)
+    item.setBuddy(field)
+    shortcut = QShortcut(QKeySequence(f"Alt+{key}"), field)
+    shortcut.activated.connect(lambda: field.setFocus(Qt.FocusReason.ShortcutFocusReason))
+    return item
+
+
+class TitleLink(QPushButton):
+    """A title that opens its item and elides like a label."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.setProperty("role", "titleLink")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._full = text
+        self.setToolTip(text)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        text = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, self.width())
+        self.setText(text.replace("&", "&&"))
 
 
 class Button(QPushButton):
@@ -140,12 +166,28 @@ def divider() -> QFrame:
 
 
 class EditorDialog(QDialog):
-    """A modal editor with the design's dimmed owner window."""
+    """A rounded, frameless modal editor over its dimmed owner window."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setProperty("role", "editor")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._shade: QWidget | None = None
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(COLORS["divider"]), 1))
+        painter.setBrush(QColor(COLORS["panel"]))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        # The window has no title bar, so its empty areas move it.
+        handle = self.windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and handle is not None:
+            handle.startSystemMove()
+        super().mousePressEvent(event)
 
     def showEvent(self, event: QShowEvent) -> None:
         owner = self.parentWidget()
@@ -182,7 +224,7 @@ def avatar_pixmap(name: str, scale: float, *, size: int = 40,
     pixmap.fill(Qt.GlobalColor.transparent)
     circle = QRectF(1, 1, size - 2, size - 2)
     painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     clip = QPainterPath()
     clip.addEllipse(circle)
     painter.setClipPath(clip)
@@ -264,24 +306,28 @@ class MetricCard(Panel):
                  parent: QWidget | None = None, *, action: Button | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 10, 18, 10)
-        layout.setSpacing(1)
-        layout.addWidget(label(name, "caption"))
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(0)
+        layout.addWidget(label(name))
         self._name = name
         self._value = label("", "metric")
-        self._caption = label("Not synced yet")
+        self._caption = wrapped("Not synced yet")
         layout.addWidget(self._value)
         layout.addWidget(self._caption)
         if action is not None:
+            self._caption.hide()
             layout.addWidget(action, alignment=Qt.AlignmentFlag.AlignLeft)
+        self._action = action
         layout.addStretch()
         self.set_value(value)
 
-    def set_value(self, value: str | int | None) -> None:
+    def set_value(self, value: str | int | None, note: str = "") -> None:
         text = f"{value:,}" if isinstance(value, int) else value
         self._value.setText("—" if text is None else text)
-        self._caption.setVisible(value is None)
+        self._caption.setText("Not synced yet" if value is None else note)
         description = f"{self._name}, {text if text is not None else 'unavailable, not synced yet'}"
+        if value is not None and note:
+            description += f", {note}"
         self.setAccessibleName(description)
         self.setAccessibleDescription(description)
 
