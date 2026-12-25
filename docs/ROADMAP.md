@@ -37,6 +37,8 @@ machine, and the Android companion starts only after desktop 1.0.
 - [x] Restore a backup when the current database is damaged (PLAN-SAFE-5)
 - [ ] Fetch followed-user activity only on request (PLAN-NET-1) and respect the
   full wait time RetroAchievements asks for (PLAN-NET-2)
+- [ ] Fetch game lists by console (PLAN-NET-3) and event progress on demand
+  (PLAN-NET-4)
 
 **Build and packaging**
 
