@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import re
 import sqlite3
 
+from .console_names import OFFLINE_CONSOLE_NAMES, console_name, is_placeholder
 from .database import Database, read_time, timestamp
 from .domain import (Achievement, CatalogFilter, CatalogRow, Completion, Console, Game,
                      GameType, MetadataFetch, MetadataKind, Outcome)
@@ -52,12 +53,27 @@ class Catalog:
         with self._db.transaction(write=True) as db:
             db.executemany(
                 """INSERT INTO console VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET
-                name=excluded.name,icon=COALESCE(excluded.icon,console.icon)""",
-                ((item.id, item.name, item.icon) for item in consoles))
+                name=CASE WHEN ? THEN console.name ELSE excluded.name END,
+                icon=COALESCE(excluded.icon,console.icon)""",
+                ((item.id, console_name(item.id, item.name), item.icon,
+                  is_placeholder(item.id, item.name)) for item in consoles))
 
     def consoles(self) -> tuple[Console, ...]:
         with self._db.transaction() as db:
-            return tuple(Console(*row) for row in db.execute("SELECT * FROM console ORDER BY name COLLATE NOCASE,id"))
+            consoles = (Console(row["id"], console_name(row["id"], row["name"]), row["icon"])
+                        for row in db.execute("SELECT id,name,icon FROM console"))
+            return tuple(sorted(consoles, key=lambda item: (item.name.casefold(), item.id)))
+
+    def console_name(self, console_id: int, fallback: str | None = None) -> str:
+        with self._db.transaction() as db:
+            row = db.execute("SELECT name FROM console WHERE id=?", (console_id,)).fetchone()
+        stored = row["name"] if row else None
+        return console_name(console_id, fallback if is_placeholder(console_id, stored) else stored)
+
+    def configurable_consoles(self) -> tuple[Console, ...]:
+        consoles = {key: Console(key, name) for key, name in OFFLINE_CONSOLE_NAMES.items()}
+        consoles.update((item.id, item) for item in self.consoles())
+        return tuple(sorted(consoles.values(), key=lambda item: (item.name.casefold(), item.id)))
 
     def save_games(self, games: Iterable[Game]) -> None:
         with self._db.transaction(write=True) as db:

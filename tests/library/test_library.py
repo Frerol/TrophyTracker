@@ -84,6 +84,24 @@ class LibraryTests(FoundationTest):
         self.app.roms.remove_folder(self.account, folder.id)
         self.assertTrue(second.exists())
 
+    def test_scan_selected_new_folders_skips_unselected_roots(self):
+        """PLAN-SYS-4: an accepted offer scans exactly the newly configured roots."""
+        first = self.file("first/First.gba")
+        second = self.file("second/Second.gba")
+        older = self.file("older/Older.gba")
+        first_root = self.app.roms.save_folder(self.account, first.parent, 5)
+        second_root = self.app.roms.save_folder(self.account, second.parent, 5)
+        self.app.roms.save_folder(self.account, older.parent, 5)
+        other = self.add_account("Bob")
+        other_root = self.app.roms.save_folder(other, older.parent, 5)
+
+        with self.assertRaises(NotFoundError):
+            self.library.scan(self.ctx, folder_ids=(first_root.id, other_root.id))
+        self.assertEqual(self.app.roms.copies(self.account), ())
+        result = self.library.scan(self.ctx, folder_ids=(first_root.id, second_root.id))
+        self.assertEqual(result.added, 2)
+        self.assertEqual({copy.path for copy in self.app.roms.copies(self.account)}, {first, second})
+
     def test_failed_root_does_not_stop_scan_and_progress_can_cancel(self):
         """LIB-06 keeps a committed copy when cancellation stops the next unit."""
         root = self.file("good/First.gba").parent

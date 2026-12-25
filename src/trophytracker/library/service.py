@@ -198,11 +198,13 @@ class Library:
         )
         counts.saved(old, current, changed=changed, proposed=proposed)
 
-    def scan(self, ctx: JobContext, *, folder_id: int | None = None) -> ScanResult:
+    def scan(self, ctx: JobContext, *, folder_id: int | None = None,
+             folder_ids: tuple[int, ...] = ()) -> ScanResult:
         account = _account(ctx)
         folders = self._roms.folders(account)
-        selected = tuple(folder for folder in folders if folder_id is None or folder.id == folder_id)
-        if folder_id is not None and not selected:
+        requested = {folder_id} if folder_id is not None else set(folder_ids)
+        selected = tuple(folder for folder in folders if not requested or folder.id in requested)
+        if requested and len(selected) != len(requested):
             raise NotFoundError("The scan folder is no longer configured for this account.")
         counts = _Counts()
         for folder in selected:

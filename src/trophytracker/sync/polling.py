@@ -68,7 +68,10 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
             token.check()
             foundation.accounts.get(account_id)
             try:
-                card = _activity_card(_summary(api, credentials, username, token), username)
+                summary = _summary(api, credentials, username, token)
+                card = _activity_card(summary, username)
+                last_game = summary.get("LastGame")
+                console_id = integer(last_game.get("ConsoleID")) if isinstance(last_game, dict) else None
             except (AuthenticationError, RateLimitError):
                 raise
             except RequestError as exc:
@@ -80,6 +83,7 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                 foundation.accounts.get(account_id)
                 try:
                     response = _game_progress(api, credentials, username, card.game_id, token)
+                    console_id = integer(response.get("ConsoleID")) or console_id
                     completion = Completion.from_counts(card.game_id, integer(response.get("NumAwardedToUser")),
                                                         integer(response.get("NumAchievements")))
                     card = replace(card, earned=completion.unlocked, total=completion.total,
@@ -93,6 +97,12 @@ def activity(foundation: Foundation, api: WebApi, clock: Callable[[], datetime],
                             and cached.console_name == card.console_name):
                         card = replace(card, earned=cached.earned, total=cached.total,
                                        played_seconds=cached.played_seconds)
+            if console_id is None and card.game_id is not None:
+                game = foundation.catalog.game(card.game_id)
+                console_id = game.console_id if game else None
+            if console_id is not None:
+                card = replace(card, console_name=foundation.catalog.console_name(
+                    console_id, card.console_name))
             token.check()
             foundation.accounts.get(account_id)
             refreshed = True

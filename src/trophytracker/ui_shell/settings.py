@@ -1,12 +1,12 @@
-"""Settings for saved accounts, emulator configuration and profile sync."""
+"""Settings sections for Systems, Accounts, Sync and Backup."""
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFileDialog, QFormLayout, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QScrollArea, QVBoxLayout, QWidget,
+    QButtonGroup, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
+    QListWidgetItem, QMessageBox, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..diagnostics import redactor
@@ -15,7 +15,7 @@ from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation, JobSnapshot, JobState
 from ..transfer.restore import validate_restore_source
 from .components import Button, FlowLayout, Panel, label
-from .emulator_settings import EmulatorSettings
+from .systems_page import SystemsPage
 from .ports import Display, Page, Services, ShellPort
 from .theme import CARD_GAP, PAGE_MARGINS
 
@@ -35,31 +35,78 @@ class Settings(Page):
         self.setProperty("role", "page")
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
+        header = QWidget()
+        header.setMaximumWidth(1040)
+        header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        top = QHBoxLayout(header)
+        top.setContentsMargins(PAGE_MARGINS[0], PAGE_MARGINS[1], PAGE_MARGINS[2], 0)
+        top.setSpacing(CARD_GAP)
+        top.addWidget(label("Settings", "title"))
+        group = QButtonGroup(self)
+        self._section_buttons: dict[str, Button] = {}
+        self._sections = QStackedWidget()
+        self.systems = SystemsPage(services, shell)
+        for index, (name, content) in enumerate((
+                ("Systems", self.systems), ("Accounts", self._accounts_panel()),
+                ("Sync", self._sync_panel()), ("Backup", self._backup_panel()))):
+            button = Button(name, variant="chip")
+            group.addButton(button, index)
+            self._section_buttons[name] = button
+            top.addWidget(button)
+            section = self._section(content, name)
+            self._sections.addWidget(section)
+            if name == "Systems":
+                self.systems.saved.connect(lambda area=section: area.verticalScrollBar().setValue(0))
+        group.idClicked.connect(self._sections.setCurrentIndex)
+        top.addStretch()
+        header_row = QHBoxLayout()
+        header_row.addStretch()
+        header_row.addWidget(header, 1)
+        header_row.addStretch()
+        outer.addLayout(header_row)
+        outer.addWidget(self._sections, 1)
+        self.show_section("Systems")
+
+    @staticmethod
+    def _section(content: QWidget, name: str) -> QScrollArea:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setAccessibleName("Settings")
-        outer.addWidget(scroll)
+        scroll.setAccessibleName(f"{name} settings")
+        viewport = QWidget()
+        viewport.setProperty("role", "page")
+        scroll.setWidget(viewport)
+        outer = QHBoxLayout(viewport)
+        outer.setContentsMargins(0, 0, 0, 0)
         body = QWidget()
-        body.setProperty("role", "page")
-        scroll.setWidget(body)
+        body.setMaximumWidth(1040)
+        body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         layout = QVBoxLayout(body)
         layout.setContentsMargins(*PAGE_MARGINS)
         layout.setSpacing(CARD_GAP)
-        layout.addWidget(label("Settings", "title"))
-        layout.addWidget(label("Manage accounts, emulators and RetroAchievements progress."))
-        layout.addWidget(self._accounts_panel())
-        self.emulators = EmulatorSettings(services, shell)
-        layout.addWidget(self.emulators)
-        layout.addWidget(self._sync_panel())
+        layout.addWidget(content)
         layout.addStretch()
+        outer.addStretch()
+        outer.addWidget(body, 1)
+        outer.addStretch()
+        return scroll
+
+    def show_section(self, name: str) -> None:
+        self._section_buttons[name].click()
 
     def _accounts_panel(self) -> Panel:
         panel = Panel()
         layout = QVBoxLayout(panel)
         layout.addWidget(label("Accounts", "heading"))
-        explanation = label("Saved accounts are listed below. One account can be displayed at a time.")
+        explanation = label("One saved account can be displayed at a time.")
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
+        self.accounts = QListWidget()
+        self.accounts.setAccessibleName("Saved accounts")
+        self.accounts.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.accounts.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.accounts.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.accounts.setFixedHeight(36)
+        layout.addWidget(self.accounts)
         form = QFormLayout()
         self.username = QLineEdit()
         self.username.setAccessibleName("Username")
@@ -71,14 +118,10 @@ class Settings(Page):
         layout.addLayout(form)
         self.save_account = Button("Save Account", variant="primary")
         self.save_account.clicked.connect(self._save_account)
-        layout.addWidget(self.save_account)
+        layout.addWidget(self.save_account, alignment=Qt.AlignmentFlag.AlignLeft)
         self.account_status = label("")
         self.account_status.setWordWrap(True)
         layout.addWidget(self.account_status)
-        self.accounts = QListWidget()
-        self.accounts.setAccessibleName("Saved accounts")
-        self.accounts.setMaximumHeight(145)
-        layout.addWidget(self.accounts)
         self.fallback_notice = Panel()
         fallback_layout = QVBoxLayout(self.fallback_notice)
         self.fallback_message = label("")
@@ -102,6 +145,12 @@ class Settings(Page):
         actions.addWidget(self.activate)
         actions.addWidget(self.remove)
         layout.addLayout(actions)
+        return panel
+
+    def _backup_panel(self) -> Panel:
+        panel = Panel()
+        layout = QVBoxLayout(panel)
+        layout.addWidget(label("Backup", "heading"))
         transfers = FlowLayout()
         for title, action in (
             ("Import legacy data", self._import), ("Create local backup", self._backup),
@@ -111,6 +160,9 @@ class Settings(Page):
             button.clicked.connect(action)
             transfers.addWidget(button)
         layout.addLayout(transfers)
+        self.backup_status = label("")
+        self.backup_status.setWordWrap(True)
+        layout.addWidget(self.backup_status)
         return panel
 
     def _sync_panel(self) -> Panel:
@@ -122,7 +174,7 @@ class Settings(Page):
         self.sync_button.clicked.connect(self._sync_profile)
         self.sync_status = label("")
         self.sync_status.setWordWrap(True)
-        layout.addWidget(self.sync_button)
+        layout.addWidget(self.sync_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.sync_status)
         return panel
 
@@ -130,19 +182,21 @@ class Settings(Page):
         self._restore = restore
 
     def configure_emulator(self, console_id: int) -> None:
-        self.emulators.focus_console(console_id)
-        area = self.findChild(QScrollArea)
-        area.ensureWidgetVisible(self.emulators.console)
+        self.show_section("Systems")
+        self.systems.open_editor(console_id)
+
+    def set_display(self, display: Display) -> None:
+        self.systems.set_display(display)
 
     def refresh(self) -> None:
         self._refresh_accounts()
-        self.emulators.refresh()
+        self.systems.refresh()
 
     def data_changed(self, areas: frozenset[str]) -> None:
         if "accounts" in areas:
             self._refresh_accounts()
-        if "emulators" in areas:
-            self.emulators.refresh()
+        if areas.intersection({"accounts", "catalog", "emulators", "roms"}):
+            self.systems.refresh()
 
     def _refresh_accounts(self, *, retried: bool = False) -> None:
         self._accounts_request += 1
@@ -166,6 +220,8 @@ class Settings(Page):
                 self.accounts.addItem(item)
                 if account.id == selected:
                     self.accounts.setCurrentItem(item)
+            row_height = self.accounts.sizeHintForRow(0) if accounts else 0
+            self.accounts.setFixedHeight(max(36, row_height * len(accounts) + 8))
             self._show_fallback_notice(accounts, retried=retried)
 
         self._shell.submit(lambda token: all_accounts(), complete, self._warn)
@@ -395,7 +451,7 @@ class Settings(Page):
         importer = self._services.transfer.import_legacy
 
         def complete(summary: "ImportSummary") -> None:
-            self.account_status.setText(
+            self.backup_status.setText(
                 f"Import complete. Accounts: {summary.accounts}, requiring an API key: {summary.needs_key}. "
                 f"Games: {summary.games}, ROMs: {summary.installed_roms}, folders: {summary.folders}, "
                 f"lists: {summary.lists}, memberships: {summary.memberships}, "
@@ -410,20 +466,20 @@ class Settings(Page):
     def _backup(self) -> None:
         transfer = self._services.transfer
         coverage = "This backup includes database records. Covers you chose are not included."
-        self.account_status.setText(f"Creating a private local backup… {coverage}")
+        self.backup_status.setText(f"Creating a private local backup… {coverage}")
         self._shell.submit(lambda token: transfer.backup(),
-                           lambda path: self.account_status.setText(
+                           lambda path: self.backup_status.setText(
                                f"Local backup saved to {path}. Keep this file private. {coverage}"),
                            self._transfer_failed)
 
     def _export(self) -> None:
         transfer = self._services.transfer
-        self.account_status.setText("Exporting portable database…")
-        self._shell.submit(transfer.export, lambda path: self.account_status.setText(
+        self.backup_status.setText("Exporting portable database…")
+        self._shell.submit(transfer.export, lambda path: self.backup_status.setText(
             f"Portable database exported to {path}."), self._transfer_failed)
 
     def _transfer_failed(self, error: TrackerError) -> None:
-        self.account_status.setText("Database operation failed.")
+        self.backup_status.setText("Database operation failed.")
         self._warn(error)
 
     def _restore_backup(self) -> None:

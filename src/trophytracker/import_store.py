@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path, PureWindowsPath
 import os
 
+from .console_names import ensure_console
 from .database import Database, timestamp
 from .diagnostics import redactor
 from .domain import Award, MetadataFetch, Notification, ProfileStats, RomCopy
@@ -71,8 +72,7 @@ class ImportStore:
         if not present <= fields.keys():
             raise ValidationError("Unknown historical ROM fields.")
         with self._db.transaction(write=True) as db:
-            db.execute("INSERT OR IGNORE INTO console(id,name) VALUES (?,?)",
-                       (record.console_id, f"Console {record.console_id}"))
+            ensure_console(db, record.console_id)
             old = db.execute("SELECT * FROM rom WHERE account_id IS ? AND path_key=?",
                              (record.account_id, key)).fetchone()
             if old is None:
@@ -93,8 +93,7 @@ class ImportStore:
         key = _historical_path_key(path)
         with self._db.transaction(write=True) as db:
             if console_id is not None:
-                db.execute("INSERT OR IGNORE INTO console(id,name) VALUES (?,?)",
-                           (console_id, f"Console {console_id}"))
+                ensure_console(db, console_id)
             row = db.execute("SELECT id FROM folder WHERE account_id IS ? AND path_key=?",
                              (account_id, key)).fetchone()
             if row is None:

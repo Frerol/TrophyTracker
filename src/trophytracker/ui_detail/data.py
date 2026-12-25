@@ -34,8 +34,7 @@ def read_local(services: Services, account_id: int | None, game_id: int,
         game = f.catalog.game(game_id)
         if game is None:
             raise NotFoundError("This game is no longer in the catalog.")
-        console = next((item.name for item in f.catalog.consoles() if item.id == game.console_id),
-                       "Unknown console")
+        console = f.catalog.console_name(game.console_id)
         progress = f.progress.game_detail(account_id, game_id) if account_id is not None else None
         if progress is None:
             unlocks = {row.achievement_id: row for row in f.progress.unlocks(account_id, game_id)

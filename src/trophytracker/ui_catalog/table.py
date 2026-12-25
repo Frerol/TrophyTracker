@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView,
 )
 
+from ..console_names import console_name
 from ..artwork import ArtRequest, ArtworkImage
 from ..domain import CatalogRow
 from ..errors import TrackerError
@@ -43,7 +44,7 @@ class Rows(QAbstractTableModel):
         self.order = SORT.AscendingOrder
 
     def console(self, row: CatalogRow) -> str:
-        return self.consoles.get(row.game.console_id, "Unknown console")
+        return console_name(row.game.console_id, self.consoles.get(row.game.console_id))
 
     def replace(self, rows: tuple[CatalogRow, ...], consoles: dict[int, str]) -> None:
         self.beginResetModel()

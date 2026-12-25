@@ -19,6 +19,10 @@ class FolderDialogTests(LibraryGuiCase):
         self.add_console(5, "Game Boy Advance")
         self.add_console(3, "Super Nintendo")
         self.add_console(4, "Game Boy")
+        self.offer = patch.object(QMessageBox, "question",
+                                  return_value=QMessageBox.StandardButton.No)
+        self.question = self.offer.start()
+        self.addCleanup(self.offer.stop)
         self.folder_dir = self.root / "roms-folder"
         self.folder_dir.mkdir()
         self.rom_file = self.folder_dir / "Game.gba"
@@ -30,15 +34,16 @@ class FolderDialogTests(LibraryGuiCase):
         self.dialog = dialog
         self.addCleanup(dialog.close)
         dialog.open()
-        self.poll(lambda: dialog.console.count() == 4)
+        self.poll(lambda: dialog.console.findData(16) >= 0)
         return dialog
 
     def test_folders_dialog_layout_add_update_remove(self) -> None:
-        """GUI-LIB-2, GUI-DLG-1, GUI-DLG-2, GUI-DLG-4, LIB-02."""
+        """PLAN-SYS-4, GUI-LIB-2, GUI-DLG-1, GUI-DLG-2, GUI-DLG-4, LIB-02."""
         dialog = self.open_dialog()
         self.assertEqual(dialog.windowTitle(), "ROM folders")
         self.assertEqual((dialog.width(), dialog.height()), (640, 420))
         self.assertEqual(dialog.console.maxVisibleItems(), 10)
+        self.assertEqual(dialog.console.itemText(dialog.console.findData(16)), "GameCube")
         self.assertEqual(dialog.console.currentData(), None)
         self.assertFalse(dialog.hint.isHidden())
         self.assertFalse(dialog.remove_button.isEnabled())
@@ -72,15 +77,16 @@ class FolderDialogTests(LibraryGuiCase):
         self.poll(lambda: dialog.remove_button.isEnabled()
                   and dialog.scan_folder_button.isEnabled())
 
-        # Re-adding the same root updates its console instead of duplicating it.
+        # A root assigned to another console requires resolving that assignment first.
+        self.assertIn("Configure an emulator", self.question.call_args.args[2])
         dialog.console.setCurrentIndex(dialog.console.findData(3))
-        with patch.object(QFileDialog, "getExistingDirectory",
-                          return_value=str(self.folder_dir)):
+        with (patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.folder_dir)),
+              patch.object(QMessageBox, "warning") as warning):
             dialog.add_button.click()
-        self.poll(lambda: self.foundation.roms.folders(self.alice.id)[0].console_id == 3)
-        self.assertEqual(len(self.foundation.roms.folders(self.alice.id)), 1)
-        self.poll(lambda: dialog.folder_list.count() == 1)
-        self.poll(lambda: dialog.folder_list.item(0).text().startswith("Super Nintendo: "))
+            self.poll(lambda: warning.called)
+            self.assertIn("already configured for Game Boy Advance", warning.call_args.args[2])
+        self.assertEqual(self.foundation.roms.folders(self.alice.id), (folder,))
+        self.assertEqual(dialog.folder_list.count(), 1)
 
         dialog.folder_list.setCurrentRow(0)
         dialog.remove_button.click()
@@ -92,7 +98,7 @@ class FolderDialogTests(LibraryGuiCase):
         self.assertFalse(dialog.scan_folder_button.isEnabled())
 
     def test_folders_dialog_requires_console_and_captures_account(self) -> None:
-        """GUI-LIB-2, LIB-02: console is required and the opening account is captured."""
+        """PLAN-SYS-4, GUI-ACCT-7: an old dialog cannot add a folder after an account change."""
         dialog = self.open_dialog()
         with patch.object(QFileDialog, "getExistingDirectory") as picker:
             with patch.object(QMessageBox, "warning") as warning:
@@ -107,7 +113,8 @@ class FolderDialogTests(LibraryGuiCase):
         with patch.object(QFileDialog, "getExistingDirectory",
                           return_value=str(self.folder_dir)):
             dialog.add_button.click()
-        self.poll(lambda: len(self.foundation.roms.folders(self.alice.id)) == 1)
+        self.poll(lambda: self.window._dispatcher.idle)
+        self.assertEqual(self.foundation.roms.folders(self.alice.id), ())
         self.assertEqual(self.foundation.roms.folders(self.bob.id), ())
 
     def test_folders_dialog_scan_actions_require_selection_and_console(self) -> None:
@@ -135,7 +142,7 @@ class FolderDialogTests(LibraryGuiCase):
         dialog2 = create_folders_dialog(self.services, self.window, self.window)
         self.addCleanup(dialog2.close)
         dialog2.open()
-        self.poll(lambda: dialog2.console.count() == 4)
+        self.poll(lambda: dialog2.console.findData(16) >= 0)
         dialog2.console.setCurrentIndex(0)
         with patch.object(QMessageBox, "warning") as warning:
             with patch.object(QFileDialog, "getOpenFileName") as picker:

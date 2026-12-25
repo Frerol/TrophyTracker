@@ -14,8 +14,9 @@ from uuid import uuid4
 
 import requests
 
+from ..console_names import console_name
 from ..domain import CatalogFilter, Game
-from ..errors import StorageError, ValidationError
+from ..errors import StorageError, TrackerError, ValidationError
 from ..foundation import Foundation
 from ..jobs import Cancellation
 from ..roms import rom_title
@@ -99,8 +100,6 @@ class Artwork:
         self._coalescer = Coalescer()
         self._lock = threading.Lock()
         self._failures: dict[ArtRequest, float] = {}
-        self._console_lock = threading.Lock()
-        self._console_names: dict[int, str] = {}
 
     def _session(self) -> Any:
         session = getattr(self._sessions, "value", None)
@@ -207,26 +206,11 @@ class Artwork:
     def clear_decoded(self) -> None:
         self._decoded.clear()
 
-    def _console_name(self, console_id: int, fallback: str | None) -> str | None:
-        with self._console_lock:
-            cached = self._console_names.get(console_id)
-        if cached is not None:
-            return cached
+    def _console_name(self, console_id: int, fallback: str | None) -> str:
         try:
-            consoles = self._foundation.catalog.consoles()
-        except Exception:
-            return fallback
-        found: dict[int, str] = {}
-        name = None
-        for console in consoles:
-            found[console.id] = console.name
-            if console.id == console_id:
-                name = console.name
-        if found:
-            with self._console_lock:
-                for key, value in found.items():
-                    self._console_names.setdefault(key, value)
-        return name if name is not None else fallback
+            return self._foundation.catalog.console_name(console_id, fallback)
+        except TrackerError:
+            return console_name(console_id, fallback)
 
     def _load_uncached(self, request: ArtRequest,
                        token: Cancellation) -> ArtworkImage | None:

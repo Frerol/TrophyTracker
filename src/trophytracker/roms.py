@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from .catalog import BLOCKED, _COMPLETION, _catalog_row
+from .console_names import console_name, ensure_console
 from .database import Database, read_time, timestamp
 from .domain import Fingerprint, LibraryEntry, LibraryStatus, RomCopy, RomFolder
 from .errors import NotFoundError, ValidationError
@@ -40,15 +41,15 @@ class Roms:
 
     def _console(self, db, console_id: int | None) -> None:
         if console_id is not None:
-            db.execute("INSERT OR IGNORE INTO console(id,name) VALUES (?,?)",
-                       (console_id, f"Console {console_id}"))
+            ensure_console(db, console_id)
 
     def folders(self, account_id: int) -> tuple[RomFolder, ...]:
         with self._db.transaction() as db:
             return tuple(map(_folder, db.execute(
                 "SELECT * FROM folder WHERE account_id=? ORDER BY path_key", (account_id,))))
 
-    def save_folder(self, account_id: int | None, path: Path, console_id: int | None = None) -> RomFolder:
+    def save_folder(self, account_id: int | None, path: Path, console_id: int | None = None,
+                    *, allow_reassignment: bool = True) -> RomFolder:
         path = normalize_path(path)
         key = os.path.normcase(str(path))
         with self._db.transaction(write=True) as db:
@@ -58,6 +59,14 @@ class Roms:
                 if row is not None:
                     return _folder(row)
                 raise ValidationError("Choose a console for the scan folder.")
+            if (not allow_reassignment and row is not None
+                    and row["console_id"] not in (None, console_id)):
+                owner = db.execute("SELECT name FROM console WHERE id=?",
+                                   (row["console_id"],)).fetchone()
+                name = console_name(row["console_id"], owner["name"] if owner else None)
+                raise ValidationError(
+                    f"The folder {path.name or path.anchor} is already configured for {name}. "
+                    "Remove that folder assignment before adding it here.")
             self._console(db, console_id)
             if row is not None:
                 return _folder(db.execute("UPDATE folder SET path=?,console_id=? WHERE id=? RETURNING *",
@@ -66,9 +75,12 @@ class Roms:
                 "INSERT INTO folder(account_id,path,path_key,console_id) VALUES (?,?,?,?) RETURNING *",
                 (account_id, str(path), key, console_id)).fetchone())
 
-    def remove_folder(self, account_id: int, folder_id: int) -> None:
+    def remove_folder(self, account_id: int, folder_id: int, *,
+                      console_id: int | None = None) -> None:
         with self._db.transaction(write=True) as db:
-            db.execute("DELETE FROM folder WHERE id=? AND account_id=?", (folder_id, account_id))
+            db.execute(
+                "DELETE FROM folder WHERE id=? AND account_id=? AND (? IS NULL OR console_id=?)",
+                (folder_id, account_id, console_id, console_id))
 
     def copies(self, account_id: int, *, game_id: int | None = None) -> tuple[RomCopy, ...]:
         with self._db.transaction() as db:

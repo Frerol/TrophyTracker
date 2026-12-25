@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..console_names import console_name as readable_console_name
 from ..artwork import ArtRequest
 from ..domain import CatalogFilter, Game, LibraryEntry, LibraryStatus, RomCopy
 from ..errors import BusyError, Cancelled, TrackerError, ValidationError
@@ -113,7 +114,7 @@ class LibraryPage(Page):
         header.addWidget(self.count_label)
         header.addStretch(1)
         self.folders_button = Button("Folders")
-        self.folders_button.clicked.connect(self._open_folders)
+        self.folders_button.clicked.connect(self.open_folders)
         header.addWidget(self.folders_button)
         self.scan_button = Button("Scan", variant="primary")
         self.scan_button.setAccessibleName("Scan")
@@ -215,7 +216,7 @@ class LibraryPage(Page):
         self.empty_label.setAccessibleName("Library state")
         empty_layout.addWidget(self.empty_label)
         self.empty_action = Button("Add a folder", variant="primary")
-        self.empty_action.clicked.connect(self._open_folders)
+        self.empty_action.clicked.connect(self.open_folders)
         action_row = QHBoxLayout()
         action_row.addStretch(1)
         action_row.addWidget(self.empty_action)
@@ -421,11 +422,7 @@ class LibraryPage(Page):
                 filtered = roms.entries(account_id, text=text, console_id=console_id,
                                         status=status)
             folders = roms.folders(account_id)
-            names: dict[int, str] = {}
-            for console in catalog.consoles():
-                names[console.id] = console.name
-            for console in services.launch.configurable_consoles():
-                names.setdefault(console.id, console.name)
+            names = {console.id: console.name for console in catalog.configurable_consoles()}
             configured = frozenset(config.console_id
                                    for config in foundation.emulators.all())
             missing = catalog.missing_hash_consoles(account_id)
@@ -466,7 +463,7 @@ class LibraryPage(Page):
             return
         available_ids = sorted({entry.console_id for entry in snapshot.base_entries},
                                key=lambda cid: (
-                                   snapshot.console_names.get(cid, f"Console {cid}").casefold(),
+                                   readable_console_name(cid, snapshot.console_names.get(cid)).casefold(),
                                    cid,
                                ))
         dropped_system = self._system_id is not None and self._system_id not in available_ids
@@ -530,7 +527,7 @@ class LibraryPage(Page):
         self.content_stack.setCurrentWidget(self.empty_panel)
 
     def _console_name(self, console_id: int) -> str:
-        return self._console_names.get(console_id, f"Console {console_id}")
+        return readable_console_name(console_id, self._console_names.get(console_id))
 
     # ---------------------------------------------------------- filtering
     def _search_changed(self, text: str) -> None:
@@ -766,7 +763,7 @@ class LibraryPage(Page):
                 QMessageBox.information(
                     self, "Scan ROM folders",
                     "No ROM folders are configured yet. Add a folder for a console first.")
-                self._open_folders()
+                self.open_folders()
                 return
             self._start_scan(display)
 
@@ -803,12 +800,8 @@ class LibraryPage(Page):
 
             def work(token: Cancellation) -> dict[int, str]:
                 token.check()
-                found: dict[int, str] = {}
-                for console in services.foundation.catalog.consoles():
-                    found[console.id] = console.name
-                for console in services.launch.configurable_consoles():
-                    found.setdefault(console.id, console.name)
-                return found
+                return {console.id: console.name
+                        for console in services.foundation.catalog.configurable_consoles()}
 
             self._shell.submit(work, lambda found: self._choose_rom_file(display, found),
                                self._background_error, display=display)
@@ -837,9 +830,13 @@ class LibraryPage(Page):
             return
         self._start_scan(display, path=Path(filename), console_id=console_id)
 
+    def scan_folders(self, folder_ids: tuple[int, ...], display: Display) -> None:
+        if display.matches(self._display) and folder_ids:
+            self._start_scan(display, folder_ids=folder_ids)
+
     def _start_scan(self, display: Display, *, folder_id: int | None = None,
                     path: Path | None = None, console_id: int | None = None,
-                    verify: bool = False) -> None:
+                    verify: bool = False, folder_ids: tuple[int, ...] = ()) -> None:
         library = self._services.library
         if verify:
             kind = "verify"
@@ -854,6 +851,10 @@ class LibraryPage(Page):
             kind = "scan"
             name = "Scan ROM folder"
             work = lambda ctx, target=folder_id: library.scan(ctx, folder_id=target)
+        elif folder_ids:
+            kind = "scan"
+            name = "Scan new ROM folders"
+            work = lambda ctx: library.scan(ctx, folder_ids=folder_ids)
         else:
             kind = "scan"
             name = "Scan ROM folders"
@@ -941,7 +942,7 @@ class LibraryPage(Page):
         dialog.open()
 
     # -------------------------------------------------------- folders/dialog
-    def _open_folders(self) -> None:
+    def open_folders(self) -> None:
         if self._display.account is None:
             QMessageBox.information(
                 self, "ROM folders", "Choose an account before configuring ROM folders.")

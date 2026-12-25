@@ -125,6 +125,20 @@ class CoreDiscoveryResult:
     info_directory: Path | None = None
 
 
+_COMMON_CORE_NAMES = {
+    "bsnes": "bsnes", "desmume": "DeSmuME", "fceumm": "FCEUmm",
+    "genesis_plus_gx": "Genesis Plus GX", "gambatte": "Gambatte", "mgba": "mGBA",
+    "mupen64plus_next": "Mupen64Plus-Next", "pcsx_rearmed": "PCSX ReARMed",
+    "snes9x": "Snes9x", "vba_next": "VBA Next",
+}
+
+
+def core_display_name(path: Path) -> str:
+    """Name common cores whose installed metadata is unavailable."""
+    stem = path.stem.casefold().removesuffix("_libretro")
+    return _COMMON_CORE_NAMES.get(stem, path.name)
+
+
 def _fold(text: str) -> str:
     return " ".join(text.strip().split()).casefold()
 

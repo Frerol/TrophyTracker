@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
+from ..console_names import console_name
 from ..artwork import ArtRequest
 from ..diagnostics import redactor
 from ..domain import LibraryEntry, ProfileStats, RomCopy
@@ -489,7 +490,7 @@ class HomePage(Page):
         self._read_home()
 
     def _continue_row(self, entry: LibraryEntry, data: _HomeData) -> QWidget:
-        console = data.consoles.get(entry.console_id, f"Console {entry.console_id}")
+        console = console_name(entry.console_id, data.consoles.get(entry.console_id))
         copy = max(entry.copies, key=_copy_time)
         route = GameRoute(entry.game.id) if entry.game else None
         row = _ContinueGameRow(self._shell, route) if route else Panel()

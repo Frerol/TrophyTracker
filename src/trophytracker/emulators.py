@@ -1,6 +1,7 @@
 """Shared emulator configuration persistence."""
 from pathlib import Path
 
+from .console_names import ensure_console
 from .database import Database
 from .domain import EmulatorConfig
 from .errors import ValidationError
@@ -23,8 +24,7 @@ class Emulators:
         if config.console_id < 1 or str(config.executable).strip() in ("", "."):
             raise ValidationError("A console and emulator executable are required.")
         with self._db.transaction(write=True) as db:
-            db.execute("INSERT OR IGNORE INTO console(id,name) VALUES (?,?)",
-                       (config.console_id, f"Console {config.console_id}"))
+            ensure_console(db, config.console_id)
             db.execute(
                 """INSERT INTO emulator VALUES (?,?,?,?,?,?) ON CONFLICT(console_id) DO UPDATE SET
                 executable=excluded.executable,arguments=excluded.arguments,core=excluded.core,

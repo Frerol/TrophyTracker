@@ -216,8 +216,7 @@ class MainWindow(QMainWindow):
         return self._display
 
     def _current(self, display: Display) -> bool:
-        return (display.generation == self._display.generation and
-                _account_id(display.account) == _account_id(self._display.account))
+        return display.matches(self._display)
 
     def _active_page(self) -> QWidget:
         return self._details[-1] if self._details else self._pages[self._destination]
@@ -250,6 +249,20 @@ class MainWindow(QMainWindow):
     def configure_emulator(self, console_id: int) -> None:
         self.navigate("settings")
         self._pages["settings"].configure_emulator(console_id)
+
+    def manage_rom_folders(self) -> None:
+        self.navigate("library")
+        self._pages["library"].open_folders()
+
+    def scan_rom_folders(self, folder_ids: tuple[int, ...], display: Display) -> None:
+        if not self._current(display):
+            return
+        self.navigate("library")
+        self._pages["library"].scan_folders(folder_ids, display)
+
+    def _manage_accounts(self) -> None:
+        self.navigate("settings")
+        self._pages["settings"].show_section("Accounts")
 
     def open_detail(self, widget: QWidget) -> None:
         if self._closing is not None:
@@ -468,7 +481,7 @@ class MainWindow(QMainWindow):
         if self._accounts or account:
             menu.addSeparator()
         menu.addAction("Manage accounts" if account else "Add an account",
-                       lambda: self.navigate("settings"))
+                       self._manage_accounts)
         if account:
             menu.addAction("Sign out", lambda: self._select_account(None))
         menu.aboutToHide.connect(self._account_button.setFocus)

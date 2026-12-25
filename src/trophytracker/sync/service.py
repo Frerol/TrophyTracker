@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from ..console_names import ensure_console
 from ..domain import Award, Completion, Console, Credentials, Game, GameDetail, MetadataKind, ProfileStats
 from ..errors import Cancelled, RequestError, ValidationError
 from ..foundation import Foundation
@@ -83,6 +84,7 @@ class Sync:
                                                       ctx.token, bulk=True), "Console registry"))
         ctx.token.check()
         catalog.save_consoles(consoles)
+        names = {item.id: item.name for item in catalog.consoles()}
         event_ids: set[int] = set()
         total_games = 0
         ctx.report(JobProgress("Catalog", 0, len(consoles)))
@@ -96,7 +98,7 @@ class Sync:
             total_games += len(games)
             if console.id == _EVENTS:
                 event_ids.update(game.id for game in games)
-            ctx.report(JobProgress("Catalog", index, len(consoles), console.name))
+            ctx.report(JobProgress("Catalog", index, len(consoles), names[console.id]))
         self.profile(ctx)
         result = self._events(ctx, credentials, event_ids)
         return replace(result, consoles=len(consoles), games=total_games)
@@ -335,9 +337,8 @@ class Sync:
                     failures += 1
                     break
                 self._owner(ctx, account_id)
-                with self._foundation.database.transaction(write=True):
-                    if not any(console.id == console_id for console in catalog.consoles()):
-                        catalog.save_consoles((Console(console_id, f"Console {console_id}"),))
+                with self._foundation.database.transaction(write=True) as db:
+                    ensure_console(db, console_id)
                     catalog.save_games(game for game, _ in entries)
                     for game, hashes in entries:
                         if catalog.game(game.id) is not None:

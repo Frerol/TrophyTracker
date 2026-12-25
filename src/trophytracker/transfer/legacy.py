@@ -235,7 +235,7 @@ def _read_source(
     consoles = [
         Console(
             _int(row.get("id")),
-            _text(row.get("name"), f"Console {_int(row.get('id'))}"),
+            _text(row.get("name")),
             _text(row.get("icon_path")) if "icon_path" in console_columns
             and row.get("icon_path") is not None else None,
         )

@@ -114,3 +114,21 @@
   exposed as the boolean `Account.key_in_fallback`; no API returns the key for
   the notice. A failed retry keeps the notice with an inline failure message
   until a later retry moves the key or the affected accounts change.
+- PLAN-SYS-1–6: Systems opens first. The account form, profile sync and
+  database transfer controls keep their existing workflows in the new
+  sections while the remaining Accounts, Sync and Backup design is pending.
+  Configured systems are sorted by name, with the most recently saved system
+  highlighted at the top for the displayed account. Folder counts include
+  indexed files below each root, including overlapping roots.
+- PLAN-SYS-2–4: A folder already assigned to a different console is reported
+  by name, so the user can remove that assignment before adding the folder
+  to a new console. Selecting an imported folder with no console explicitly
+  assigns it. Imported unassigned folders appear in Systems and remain
+  manageable from Library. EmuDeck suggestions use mapped console IDs and
+  require the corresponding directory to exist. Applying a suggestion adds
+  it to the draft. The optional post-save scan opens Library and scans the
+  newly added roots in one coordinated job.
+- PLAN-SYS-5: The stored RetroAchievements name takes precedence over the
+  offline name. Empty names and generated `Console <id>` names resolve from
+  the offline list when read, including in existing databases. Newly seeded
+  records use the offline name when available. No schema upgrade is needed.
