@@ -38,4 +38,5 @@ class ConsoleIconTests(unittest.TestCase):
         console_icons.load_console_icons(ASSETS)
         for console_id, name in ((16, "GameCube"), (19, "Wii")):
             self.assertFalse(console_icons.console_tile(console_id, name).pixmap().isNull(), name)
-        self.assertEqual(console_icons.console_tile(13, "Atari Lynx").text(), "LYNX")
+        self.assertEqual(console_icons.console_tile(13, "Atari Lynx")._tile_text, "LYNX")
+        self.assertTrue(console_icons.console_tile(13, "Atari Lynx").pixmap().isNull())

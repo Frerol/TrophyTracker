@@ -42,10 +42,26 @@ RUNTIME_FONTS = (
 )
 
 RUNTIME_CONSOLES = (
-    "mega-drive.svg",
-    "super-nintendo.svg",
+    "commodore-64.svg",
+    "dreamcast.svg",
     "game-boy-advance.svg",
+    "game-boy.svg",
+    "gamecube.svg",
+    "mega-drive.svg",
+    "msx.svg",
+    "nes.svg",
+    "nintendo-3ds.svg",
+    "nintendo-64.svg",
+    "nintendo-ds.svg",
+    "pc-engine.svg",
+    "playstation-2.svg",
+    "playstation-3.svg",
     "playstation.svg",
+    "sega-saturn.svg",
+    "super-nintendo.svg",
+    "wii-u.svg",
+    "wii.svg",
+    "zx-spectrum.svg",
     "NOTICE.txt",
 )
 

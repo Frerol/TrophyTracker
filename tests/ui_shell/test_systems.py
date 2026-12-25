@@ -105,7 +105,7 @@ class SystemsGuiTests(LibraryGuiCase):
         self.assertFalse(any("legacy-any-console" in item.text() for item in visible_labels()))
 
     def test_console_icons_are_local_and_fallback_by_id(self) -> None:
-        """PLAN-LOOK-7: the four bundled consoles draw artwork and others draw initials."""
+        """PLAN-LOOK-7: bundled consoles draw artwork and others draw initials."""
         from trophytracker.paths import checkout_root
         from trophytracker.ui_shell.console_icons import console_tile, load_console_icons
 
@@ -115,9 +115,9 @@ class SystemsGuiTests(LibraryGuiCase):
             self.assertFalse(tile.pixmap().isNull())
             self.assertEqual(tile.focusPolicy(), Qt.FocusPolicy.NoFocus)
             self.assertFalse(tile.accessibleName())
-        fallback = console_tile(16, "GameCube")
+        fallback = console_tile(13, "Atari Lynx")
         self.assertTrue(fallback.pixmap().isNull())
-        self.assertEqual(fallback._tile_text, "GC")
+        self.assertEqual(fallback._tile_text, "LYNX")
 
     def test_combined_save_highlights_and_scans_only_on_request(self) -> None:
         """PLAN-SYS-2–4: one Save confirms both changes and offers a selected-root scan."""
