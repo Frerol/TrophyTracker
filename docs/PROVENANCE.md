@@ -9,8 +9,13 @@ from RetroCheevos, whose repository carries no license.
 - Implementation team: new AI sessions (Codex, DeepSeek V4.1 Flash) that
   receive only this repository. They run in a sandbox where the earlier
   project, its history and saved agent sessions are not mounted.
-- The coordinator reviews results by behavior, tests and automated similarity
-  reports, and does not write application code here.
+- The coordinator (Claude) reviews results by behavior, tests and automated
+  similarity reports. Until 2026-12-25 it did not write application code here.
+  Since that date the maintainer allows it. It had read the earlier application
+  before this repository was started, so its changes follow the same rule: they
+  come from the specification and public documentation, never from the earlier
+  code. Its commits carry a `Co-Authored-By: Claude` line, as do the commits in
+  which it records work done by the implementation sessions.
 
 Limits: the implementation sessions have network access to reach their model
 providers, so not using public copies of the earlier code relies on the rules

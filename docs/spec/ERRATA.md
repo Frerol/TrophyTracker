@@ -103,3 +103,9 @@ Linux on 2026-12-23.
   RetroArch and its launcher keeps the chosen core.
 - The launcher's process lives as long as the game, so the running session is
   tracked as for any native emulator.
+- **SYNC-03 / SYNC-04**: Replaced by PLAN-NET-2 in the interface specification. The server's wait is not capped at 120 seconds. The 1, 2 and 4 second retries remain when the server gives no wait time.
+- **SYNC-20 / GUI-EXP-8**: Replaced by PLAN-NET-3. The combined action is named Sync Profile, Systems and Events, and fetching every console is a separate action.
+- **SYNC-35 / SYNC-36**: Replaced by PLAN-NET-4. Progress is not requested for every event.
+- **GUI-HOME-1 / GUI-HOME-2**: The control named Sync now is named Sync Profile.
+- **GUI-SET-1 / GUI-SET-4 / GUI-SET-6**: Replaced by PLAN-SYS-1 to PLAN-SYS-4.
+- **LIB-19**: A Dolphin conversion always uses application cache space on disk, never `XDG_RUNTIME_DIR`, because a converted disc can be larger than a memory-backed directory.
