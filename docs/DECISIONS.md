@@ -132,3 +132,11 @@
   offline name. Empty names and generated `Console <id>` names resolve from
   the offline list when read, including in existing databases. Newly seeded
   records use the offline name when available. No schema upgrade is needed.
+- Dolphin conversions for RVZ, WIA and GCZ always use a temporary directory in
+  the application cache folder (`trophytracker-disc-hash`), never
+  `XDG_RUNTIME_DIR`, so large temporary ISOs stay on disk-backed application
+  storage instead of consuming the desktop runtime folder. Conversion failures
+  log one warning with the failure cause and only the file basename, never the
+  user's full ROM path. Unmatched entries without a digest are explained as a
+  hash-calculation failure in Library rather than as missing from the catalog;
+  explicit Verify hashes retries them after a helper becomes available.

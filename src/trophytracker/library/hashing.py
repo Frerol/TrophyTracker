@@ -2,7 +2,9 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+import errno
 import hashlib
+import logging
 import os
 from pathlib import Path
 import re
@@ -16,7 +18,7 @@ from typing import Literal
 from zipfile import BadZipFile, ZipFile
 import zlib
 
-from .. import child_process
+from .. import child_process, paths
 from ..jobs import Cancellation
 from ..paths import AppPaths
 from .disc import psp_disc
@@ -24,6 +26,7 @@ from .formats import suffix, zip_member
 
 CACHE = "trophytracker-disc-hash"
 CHUNK = 1024 * 1024
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +94,7 @@ class RomHasher:
             bundle = Path(getattr(sys, "_MEIPASS", executable_root))
             locations.extend((bundle / "tools", executable_root / "tools"))
         else:
-            locations.append(self._paths.root / "tools")
+            locations.append(paths.checkout_root() / "tools")
         for tools in locations:
             for folder in (tools / "rahasher", tools):
                 if found := _which(str(folder / name), env):
@@ -116,9 +119,26 @@ class RomHasher:
         cache.mkdir(parents=True, exist_ok=True)
         return cache
 
+    @staticmethod
+    def _conversion_failed(name: str, reason: str) -> None:
+        _LOG.warning("Dolphin conversion failed for %s: %s", name, reason)
+
+    @staticmethod
+    def _disk_full(error: OSError) -> bool:
+        return error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", None)}
+
+    @staticmethod
+    def _scratch_exhausted(folder: Path) -> bool:
+        try:
+            return shutil.disk_usage(folder).free < 768 * 1024**2
+        except OSError:
+            return False
+
     def _convert(self, helper: str | None, path: Path, console_id: int, token: Cancellation,
                  env: Mapping[str, str]) -> str | None:
+        name = path.name
         if helper is None:
+            self._conversion_failed(name, "required tool is missing: RAHasher is not available.")
             return None
         dolphin = _which("dolphin-tool", env)
         flatpak = _which("flatpak", env) if dolphin is None else None
@@ -126,18 +146,25 @@ class RomHasher:
         if dolphin is None and (
             flatpak is None or _run([flatpak, "info", app], env, token, 5) is None
         ):
+            self._conversion_failed(
+                name,
+                "required tool is missing: dolphin-tool is not available and the "
+                "Dolphin Flatpak is not installed.",
+            )
             return None
 
-        runtime = env.get("XDG_RUNTIME_DIR")
-        scratch = None
-        if runtime:
-            try:
-                if shutil.disk_usage(runtime).free >= 768 * 1024**2:
-                    scratch = TemporaryDirectory(prefix="trophytracker-", dir=runtime)
-            except OSError:
-                pass
         try:
-            with scratch or TemporaryDirectory(dir=self._scratch()) as directory:
+            scratch = self._scratch()
+        except OSError as error:
+            self._conversion_failed(
+                name,
+                "not enough space in the application cache."
+                if self._disk_full(error)
+                else "not enough space or the application cache is unavailable.",
+            )
+            return None
+        try:
+            with TemporaryDirectory(prefix="trophytracker-", dir=scratch) as directory:
                 output = Path(directory) / "disc.iso"
                 if dolphin is not None:
                     command = [dolphin]
@@ -147,11 +174,36 @@ class RomHasher:
                         f"--filesystem={output.parent}:rw", "--command=dolphin-tool", app,
                     ]
                 arguments = ["convert", "-i", str(path), "-o", str(output), "-f", "iso"]
-                if (_run(command + arguments, env, token, 180) is not None
-                        and output.is_file() and output.stat().st_size):
-                    return self._rahash(helper, output, console_id, token, env)
-        except OSError:
-            pass
+                try:
+                    converted = _run(command + arguments, env, token, 180)
+                except OSError:
+                    converted = None
+                if converted is None:
+                    self._conversion_failed(
+                        name,
+                        "not enough space on the application cache disk."
+                        if self._scratch_exhausted(output.parent)
+                        else "conversion failed or timed out.",
+                    )
+                    return None
+                try:
+                    complete = output.is_file() and output.stat().st_size > 0
+                except OSError:
+                    complete = False
+                if not complete:
+                    self._conversion_failed(name, "conversion failed or timed out.")
+                    return None
+                digest = self._rahash(helper, output, console_id, token, env)
+                if digest is None:
+                    self._conversion_failed(name, "hashing the converted disc failed.")
+                return digest
+        except OSError as error:
+            self._conversion_failed(
+                name,
+                "not enough space in the application cache."
+                if self._disk_full(error)
+                else "not enough space or the application cache is unavailable.",
+            )
         return None
 
     def _hash_file(self, path: Path, console_id: int, token: Cancellation,

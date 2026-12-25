@@ -388,6 +388,55 @@ class HashFetchTests(LibraryGuiCase):
         self.assertIn("Match to game", hint)
         self.assertTrue(self.page.fetch_hashes_button.isHidden())
 
+    def test_library_18_hint_for_unhashed_disc_explains_hash_calculation(self) -> None:
+        """GUI-LIB-18, LIB-19: a missing digest is not described as a catalog miss."""
+        self.add_console(19, "Wii")
+        self.add_copy("Compressed.rvz", 19, digest=None)
+        self.load_library()
+        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.poll(lambda: not self.page.hint_panel.isHidden())
+        hint = self.page.hint_label.text()
+        self.assertIn("could not calculate this file's hash", hint)
+        self.assertIn("Dolphin", hint)
+        self.assertIn("dolphin-tool", hint)
+        self.assertIn("Flatpak", hint)
+        self.assertIn("free disk space", hint)
+        self.assertIn("Verify hashes", hint)
+        self.assertIn("Match to game", hint)
+        self.assertNotIn("not in the RetroAchievements catalog", hint)
+        self.assertTrue(self.page.fetch_hashes_button.isHidden())
+
+    def test_library_18_hint_handles_mixed_hashed_and_unhashed_entries(self) -> None:
+        """GUI-LIB-18, LIB-19: mixed entries show both causes and fetch only for hashed files."""
+        self.add_console(19, "Wii")
+        self.add_copy("Compressed.rvz", 19, digest=None)
+        self.add_copy("Loose.gba", 5, digest="aa")
+        self.load_library()
+        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.poll(lambda: not self.page.hint_panel.isHidden())
+        hint = self.page.hint_label.text()
+        self.assertIn("could not calculate this file's hash", hint)
+        self.assertIn("Dolphin", hint)
+        self.assertIn("Catalog hashes have not been fetched for Game Boy Advance", hint)
+        self.assertNotIn("not in the RetroAchievements catalog", hint)
+        self.assertFalse(self.page.fetch_hashes_button.isHidden())
+
+    def test_library_18_hint_handles_mixed_entries_with_existing_console_hashes(self) -> None:
+        """GUI-LIB-18, LIB-19: a mix with existing catalog hashes hides the fetch button."""
+        self.add_console(19, "Wii")
+        self.add_game(1, 5, "Known")
+        self.foundation.catalog.replace_hashes(1, ("deadbeef",), datetime.now(UTC))
+        self.add_copy("Compressed.rvz", 19, digest=None)
+        self.add_copy("Loose.gba", 5, digest="aa")
+        self.load_library()
+        self.page.chips[LibraryStatus.UNMATCHED].click()
+        self.poll(lambda: not self.page.hint_panel.isHidden())
+        hint = self.page.hint_label.text()
+        self.assertIn("could not calculate this file's hash", hint)
+        self.assertIn("Dolphin", hint)
+        self.assertIn("not in the RetroAchievements catalog", hint)
+        self.assertTrue(self.page.fetch_hashes_button.isHidden())
+
     def test_library_19_automatic_fetch_once_per_console_and_verify_fetch(self) -> None:
         """GUI-LIB-19: automatic fetch once per console per session after scan/verify."""
         self.add_copy("Loose.gba", 5, digest="aa")

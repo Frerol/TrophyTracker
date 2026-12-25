@@ -45,13 +45,18 @@ class AppPaths:
         return self.cache("local_covers") / f"{rom_id}.png"
 
 
+def checkout_root() -> Path:
+    """Return the root of the source checkout containing this package."""
+    return Path(__file__).resolve().parents[2]
+
+
 def resolve_paths(*, packaged: bool | None = None, source_root: Path | None = None,
                   environ: Mapping[str, str] | None = None,
                   home: Path | None = None) -> AppPaths:
     if packaged is None:
         packaged = bool(getattr(sys, "frozen", False))
     if not packaged:
-        project = source_root if source_root is not None else Path(__file__).resolve().parents[2]
+        project = source_root if source_root is not None else checkout_root()
         return AppPaths(project / ".local-data")
     env = os.environ if environ is None else environ
     if sys.platform == "win32":
