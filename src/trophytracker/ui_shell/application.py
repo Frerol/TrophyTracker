@@ -149,6 +149,8 @@ def run(argv: Sequence[str] | None = None) -> int:
     paths = resolve_paths()
     owner = QLockFile(str(paths.root / ".trophytracker.lock"))
     owner.setStaleLockTime(0)
+    restore_error = ""
+    safety_copy = None
     try:
         _background(lambda token: _acquire(paths, owner))
         _windows_identity()
@@ -162,6 +164,10 @@ def run(argv: Sequence[str] | None = None) -> int:
             window.apply_window_state()
             app.setQuitOnLastWindowClosed(True)
             window.show()
+            if restore_error:
+                QMessageBox.warning(window, "Restore backup", restore_error)
+            elif safety_copy is not None:
+                QMessageBox.information(window, "Backup restored", _safety_copy_notice(safety_copy))
             code = app.exec()
             if window.restore_source is None:
                 return code
@@ -174,14 +180,20 @@ def run(argv: Sequence[str] | None = None) -> int:
             app.setQuitOnLastWindowClosed(False)
             from ..transfer import restore_offline
 
+            restore_error = ""
+            safety_copy = None
             try:
-                _background(lambda token: restore_offline(source, target))
+                safety_copy = _background(lambda token: restore_offline(source, target))
             except TrackerError as error:
-                QMessageBox.warning(None, "Restore backup", redactor.redact(str(error)))
+                restore_error = redactor.redact(str(error))
             services, accounts, state, dismissed = _background(lambda token: _prepare(paths))
     except (TrackerError, ImportError) as error:
         message = (str(error) if isinstance(error, TrackerError)
                    else "A required TrophyTracker component could not be loaded.")
+        if safety_copy is not None:
+            message += f"\n\n{_safety_copy_notice(safety_copy)}"
+        elif restore_error:
+            message += f"\n\n{restore_error}"
         _log.error("Application startup failed: %s", redactor.redact(str(error)))
         QMessageBox.critical(None, "TrophyTracker startup failed", redactor.redact(message))
         return 1
@@ -191,3 +203,7 @@ def run(argv: Sequence[str] | None = None) -> int:
             _late_owner = owner
         else:
             _background(lambda token: owner.unlock())
+
+
+def _safety_copy_notice(path: Path) -> str:
+    return redactor.redact(f"Safety copy saved to:\n{path}\n\nKeep this file private.")

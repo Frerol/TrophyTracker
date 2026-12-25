@@ -1,14 +1,17 @@
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
+import os
 from pathlib import Path
 import sqlite3
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from trophytracker.database import Database
+from trophytracker.database import Database, verify_snapshot
 from trophytracker.errors import Cancelled, StorageError, TrackerError
 from trophytracker.jobs import Cancellation
 from trophytracker.transfer import Transfer, restore_offline
+from trophytracker.transfer.restore import _verify_native_connection
+from trophytracker.transfer.snapshot import snapshot_database
 
 from tests.support import FoundationTest
 from .support import FakeLegacyVault, create_legacy_database
@@ -93,13 +96,13 @@ class BackupRestoreTests(FoundationTest):
         self.assertTrue(explicit.exists())
 
     def test_restore_round_trip_replaces_contents_and_rejects_bad_sources(self) -> None:
-        """DATA-74 through DATA-76."""
+        """DATA-74 through DATA-76 and PLAN-SAFE-2, including committed target WAL data."""
         account = self.add_account("Alice")
         backup = self.transfer.backup(self.paths.root / "native-backup.db")
         backup_bytes = backup.read_bytes()
 
         target = self.paths.root / "restored" / "database" / "trophytracker.db"
-        restore_offline(backup, target)
+        self.assertIsNone(restore_offline(backup, target))
         self.assertEqual(backup.read_bytes(), backup_bytes)
         with closing(sqlite3.connect(target)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
@@ -113,8 +116,14 @@ class BackupRestoreTests(FoundationTest):
         live = sqlite3.connect(target, isolation_level=None)
         try:
             live.execute("PRAGMA journal_mode=WAL")
+            live.execute("PRAGMA wal_autocheckpoint=0")
             live.execute("UPDATE account SET username='Changed' WHERE username='Alice'")
-            restore_offline(backup, target)
+            self.assertGreater(target.with_name(target.name + "-wal").stat().st_size, 0)
+            safety_copy = restore_offline(backup, target)
+            with closing(sqlite3.connect(safety_copy)) as check:
+                verify_snapshot(check)
+                self.assertEqual(check.execute(
+                    "SELECT username FROM account ORDER BY id").fetchall(), [("Changed",), ("Bob",)])
             with closing(sqlite3.connect(target)) as check:
                 self.assertEqual(check.execute(
                     "SELECT username FROM account").fetchall(), [("Alice",)])
@@ -145,10 +154,74 @@ class BackupRestoreTests(FoundationTest):
             restore_offline(foreign, target)
         self.assertEqual(target.read_bytes(), before)
 
-    def test_restore_old_schema_upgrades_and_includes_wal_source(self) -> None:
-        """DATA-75, DATA-76, LEGACY-1."""
+    def test_restore_stops_when_safety_copy_fails_verification(self) -> None:
+        """PLAN-SAFE-2 requires verification before any restore writes."""
         self.add_account("Alice")
-        backup = self.transfer.backup(self.paths.root / "v28.db")
+        backup = self.transfer.backup()
+        self.add_account("Bob")
+        target = self.paths.database
+        before = target.read_bytes()
+        with patch("trophytracker.database.verify_snapshot", side_effect=StorageError("failed")):
+            with self.assertRaisesRegex(StorageError, "verified safety copy.*current data"):
+                restore_offline(backup, target)
+        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(list((self.paths.backups / "pre-restore").glob("*.db")), [])
+
+    def test_interrupted_copy_rolls_back_the_target(self) -> None:
+        """PLAN-SAFE-2 and DATA-75 preserve the target and report the verified copy after interruption."""
+        self.add_account("Alice")
+        backup = self.transfer.backup()
+        self.add_account("Bob")
+
+        def interrupt(status, remaining, total):
+            self.assertEqual(status, sqlite3.SQLITE_OK)
+            self.assertLess(remaining, total)
+            self.assertGreater(remaining, 0)
+            raise sqlite3.OperationalError("Interrupted backup")
+
+        @contextmanager
+        def interruptible_snapshot(source, *, label):
+            with snapshot_database(source, label=label) as reader:
+                proxy = Mock(wraps=reader)
+                proxy.backup.side_effect = lambda target, **_: reader.backup(
+                    target, pages=1, progress=interrupt)
+                yield proxy
+
+        with patch("trophytracker.transfer.restore.snapshot_database", interruptible_snapshot):
+            with self.assertRaisesRegex(StorageError, "Could not copy the backup") as failure:
+                restore_offline(backup, self.paths.database)
+        safety_copy, = (self.paths.backups / "pre-restore").glob("*.db")
+        self.assertIn(str(safety_copy), str(failure.exception))
+        for path in (self.paths.database, safety_copy):
+            with closing(sqlite3.connect(path)) as db:
+                verify_snapshot(db)
+                self.assertEqual(db.execute("SELECT username FROM account ORDER BY username").fetchall(),
+                                 [("Alice",), ("Bob",)])
+
+    def test_error_after_copy_keeps_the_committed_restore_and_safety_copy(self) -> None:
+        """PLAN-SAFE-2 and DATA-75 report a verification failure after an atomic copy."""
+        self.add_account("Alice")
+        backup = self.transfer.backup()
+        self.add_account("Bob")
+        with patch("trophytracker.transfer.restore._verify_native_connection", side_effect=(
+            None, StorageError("Could not verify the restored database."),
+        )) as verify:
+            with self.assertRaisesRegex(StorageError, "Could not verify") as failure:
+                restore_offline(backup, self.paths.database)
+        self.assertEqual(verify.call_count, 2)
+        safety_copy, = (self.paths.backups / "pre-restore").glob("*.db")
+        self.assertIn(str(safety_copy), str(failure.exception))
+        for path, usernames in ((self.paths.database, [("Alice",)]),
+                                (safety_copy, [("Alice",), ("Bob",)])):
+            with closing(sqlite3.connect(path)) as db:
+                _verify_native_connection(db)
+                self.assertEqual(db.execute("SELECT username FROM account ORDER BY username").fetchall(),
+                                 usernames)
+
+    def test_restore_old_schema_upgrades_and_includes_wal_source(self) -> None:
+        """DATA-75, DATA-76, LEGACY-1 and PLAN-SAFE-2 retention through an upgrade."""
+        self.add_account("Alice")
+        backup = self.transfer.backup(self.paths.backups / "v26.db")
         with closing(sqlite3.connect(backup)) as db:
             db.execute("DROP TABLE game_detail_achievement")
             db.execute("DROP TABLE game_detail")
@@ -156,8 +229,15 @@ class BackupRestoreTests(FoundationTest):
             db.execute("DROP TABLE credential_deletion")
             db.execute("PRAGMA user_version=26")
             db.commit()
-        old_target = self.paths.root / "old-target" / "trophytracker.db"
-        restore_offline(backup, old_target)
+        self.add_account("Bob")
+        source_bytes = backup.read_bytes()
+        old_target = self.paths.database
+        safety_copy = restore_offline(backup, old_target)
+        self.assertEqual(safety_copy.parent, self.paths.backups / "pre-restore")
+        self.assertEqual(backup.read_bytes(), source_bytes)
+        os.utime(safety_copy, (1_000_000, 1_000_000))
+        for number in range(6):
+            self.transfer.backup(self.paths.backups / f"retention-{number}.db")
         with closing(sqlite3.connect(old_target)) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 26)
         database = Database(old_target)
@@ -165,6 +245,11 @@ class BackupRestoreTests(FoundationTest):
         with database.transaction() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 29)
             self.assertEqual(db.execute("SELECT username FROM account").fetchone()[0], "Alice")
+        self.assertEqual(len(list(self.paths.backups.glob("*.db"))), 5)
+        with closing(sqlite3.connect(safety_copy)) as db:
+            verify_snapshot(db)
+            self.assertEqual(db.execute("SELECT username FROM account ORDER BY username").fetchall(),
+                             [("Alice",), ("Bob",)])
 
         # A native backup with uncheckpointed WAL contents restores those contents.
         wal_source = self.paths.root / "wal-source" / "trophytracker.db"

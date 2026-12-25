@@ -5,9 +5,11 @@ from contextlib import closing
 from pathlib import Path
 import os
 import sqlite3
+from uuid import uuid4
 
-from ..database import verify_snapshot
+from ..database import Database, copy_database, verify_snapshot
 from ..errors import StorageError
+from ..maintenance import DatabaseMaintenance
 from ..schema import MIGRATIONS, SCHEMA_VERSION
 from .snapshot import snapshot_database
 
@@ -32,11 +34,12 @@ def _verify_native_connection(connection: sqlite3.Connection) -> None:
     verify_snapshot(connection)
 
 
-def restore_offline(source: Path, target: Path) -> None:
+def restore_offline(source: Path, target: Path) -> Path | None:
     """Replace *target* with a verified copy of the native backup *source*.
 
     The caller owns exclusive application access to the target data root. The
     target and its WAL file are never unlinked before the SQLite copy succeeds.
+    Return the verified safety copy path when the target already existed.
     """
     source, target = Path(source), Path(target)
     if not source.exists() or not source.is_file():
@@ -47,6 +50,7 @@ def restore_offline(source: Path, target: Path) -> None:
         raise StorageError("The restore target is not a database file.")
     target_existed = target.exists()
     created_target = False
+    safety_copy = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -54,7 +58,15 @@ def restore_offline(source: Path, target: Path) -> None:
     try:
         with snapshot_database(source, label="backup file") as reader:
             _verify_native_connection(reader)
-            if not target_existed:
+            if target_existed:
+                destination = (target.parent / "backups" / "pre-restore"
+                               / f"trophytracker-{uuid4().hex}.db")
+                try:
+                    safety_copy = DatabaseMaintenance(Database(target)).backup(destination)
+                except StorageError:
+                    raise StorageError("Restore stopped because a verified safety copy could not be "
+                                       "saved. Your current data is still in use.") from None
+            else:
                 try:
                     descriptor = os.open(
                         target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -62,19 +74,23 @@ def restore_offline(source: Path, target: Path) -> None:
                     raise StorageError("Could not create the restore target file.") from None
                 os.close(descriptor)
                 created_target = True
-            with closing(sqlite3.connect(target, timeout=0.0)) as writer:
-                reader.backup(writer)
+            try:
+                with closing(sqlite3.connect(target, timeout=0.0)) as writer:
+                    writer.execute("PRAGMA synchronous=FULL")
+                    copy_database(reader, writer)
+            except sqlite3.Error:
+                raise StorageError("Could not copy the backup into the current database.") from None
         with closing(sqlite3.connect(target)) as restored:
             restored.row_factory = sqlite3.Row
             _verify_native_connection(restored)
-    except StorageError:
+    except (StorageError, sqlite3.Error, OSError) as error:
         if created_target:
             _remove_created(target)
-        raise
-    except (sqlite3.Error, OSError):
-        if created_target:
-            _remove_created(target)
-        raise StorageError("Could not restore the database backup.") from None
+        message = str(error) if isinstance(error, StorageError) else "Could not restore the database backup."
+        if safety_copy is not None:
+            message += f"\n\nSafety copy saved to:\n{safety_copy}\n\nKeep this file private."
+        raise StorageError(message) from None
+    return safety_copy
 
 
 def _remove_created(target: Path) -> None:

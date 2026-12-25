@@ -32,6 +32,15 @@ def verify_snapshot(connection: sqlite3.Connection) -> None:
         raise StorageError("Database verification failed.")
 
 
+def copy_database(source: sqlite3.Connection, target: sqlite3.Connection) -> None:
+    """Copy a SQLite database without retrying indefinitely on a lock."""
+    def check_status(status: int, _remaining: int, _total: int) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise StorageError("The database is in use.")
+
+    source.backup(target, progress=check_status)
+
+
 def write_snapshot(source: sqlite3.Connection, destination: Path) -> Path:
     if source.in_transaction:
         raise StorageError("Finish the database transaction before backing up.")
@@ -42,7 +51,8 @@ def write_snapshot(source: sqlite3.Connection, destination: Path) -> Path:
         created = True
         os.close(descriptor)
         with closing(sqlite3.connect(destination)) as target:
-            source.backup(target)
+            target.execute("PRAGMA synchronous=EXTRA")
+            copy_database(source, target)
             target.execute("PRAGMA journal_mode=DELETE")
             verify_snapshot(target)
     except (OSError, sqlite3.Error, StorageError):

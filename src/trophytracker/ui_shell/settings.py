@@ -326,10 +326,12 @@ class Settings(Page):
 
     def _backup(self) -> None:
         transfer = self._services.transfer
-        self.account_status.setText("Creating a private local backup…")
+        coverage = "This backup includes database records. Covers you chose are not included."
+        self.account_status.setText(f"Creating a private local backup… {coverage}")
         self._shell.submit(lambda token: transfer.backup(),
                            lambda path: self.account_status.setText(
-                               f"Local backup saved to {path}. Keep this file private."), self._transfer_failed)
+                               f"Local backup saved to {path}. Keep this file private. {coverage}"),
+                           self._transfer_failed)
 
     def _export(self) -> None:
         transfer = self._services.transfer
@@ -349,8 +351,9 @@ class Settings(Page):
             return
         answer = QMessageBox.question(
             self, "Restore local backup",
-            "Replace the current database with this backup? Current account and library data will "
-            "be replaced. Create a local backup first if you need to keep them.",
+            "Replace the current database, including account and library records, with this backup? "
+            "A safety copy of the current database is made automatically before it is replaced. "
+            "Covers you chose are not included in the backup.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel)
         if answer == QMessageBox.StandardButton.Yes:
