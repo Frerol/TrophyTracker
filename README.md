@@ -29,10 +29,12 @@ the emulators you already use.
   activity from the people you follow.
 - **Catalog and lists:** search the RetroAchievements catalog, filter it by
   console, type or completion time, and organize games in your own lists.
-- **Emulators:** find installed emulators, including Flatpaks, and start games
-  from the app. For RetroArch, it suggests the installed cores that fit each
+- **Emulators:** set up a console's emulator and ROM folders together, find
+  installed emulators, including Flatpaks, and start games from the app. For RetroArch, it suggests the installed cores that fit each
   console. On Linux, it also finds EmuDeck launchers, which keep EmuDeck's
   cloud saves working.
+- **Light on the network:** game lists are fetched only for the consoles you
+  use, and the app respects the waits RetroAchievements asks for.
 - **Offline use:** information that was already loaded stays available without
   a connection.
 - **Your data:** several accounts, backup and restore, and an importer for data
@@ -70,14 +72,17 @@ $env:PYTHONPATH = "src"
 
 ## First steps
 
-1. In **Settings**, enter your RetroAchievements username and web API key. The
-   key is in the settings page of your RetroAchievements account.
-2. On **Home**, select **Sync now** to load your profile.
-3. In **Library**, open **Folders**, add the folders that hold your ROMs, and
-   run **Scan**.
-4. In **Settings → Emulators**, choose a console and use **Find** to select an
-   emulator. RetroArch also needs a core.
-5. Select **Play** on a game, or select its card to see the achievements.
+1. In **Settings → Accounts**, enter your RetroAchievements username and web API
+   key. The key is in the settings page of your RetroAchievements account.
+2. In **Settings → Systems**, select **Add system**. Choose a console, use
+   **Find** to select its emulator, and add the folder that holds its ROMs.
+   RetroArch also needs a core. Saving fetches the console's game list.
+3. Accept the scan offered after saving, or run **Scan** in **Library**.
+4. On **Home**, select **Sync Profile** to load your progress. To load events as
+   well, select **Explore catalog** and then **Sync Profile, Systems and
+   Events**.
+5. In **Library**, select **Play** on a game, or select its card to see the
+   achievements.
 
 GameCube and Wii images in RVZ, WIA or GCZ format need `dolphin-tool`, which
 comes with Dolphin, to be matched.

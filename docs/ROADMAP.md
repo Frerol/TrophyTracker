@@ -27,7 +27,8 @@ machine, and the Android companion starts only after desktop 1.0.
 
 - [x] Systems: emulator and ROM folders in one place, with readable console
   names (PLAN-SYS-1 to PLAN-SYS-5)
-- [ ] Accounts, Sync and Backup sections (PLAN-SYS-6)
+- [ ] Accounts, Sync and Backup sections (PLAN-SYS-6): the sections exist, their
+  final content comes with the new design
 
 **New look**, from the [supplied design](design/README.md)
 
@@ -58,6 +59,13 @@ machine, and the Android companion starts only after desktop 1.0.
   bundled tools, notices and assets, keyboard use, and display scaling
 
 **Real use, with the AppImage and a real account**
+
+A first round from source on 2026-12-25, on Linux with a real account, passed:
+sync, comparison with the website, scanning and launching one SNES game through
+an EmuDeck RetroArch launcher and one Wii game through Dolphin, use without a
+connection, and creating a backup. Restoring a backup, native and Flatpak
+RetroArch, GameCube and a larger library are still untested. The items below
+are checked once they pass with the AppImage.
 
 - [ ] Sync the profile and the catalog
 - [ ] Scan a real library and record how many ROMs stay unmatched, and why

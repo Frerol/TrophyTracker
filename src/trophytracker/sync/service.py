@@ -270,7 +270,7 @@ class Sync:
         progress.save_achievement_of_the_week(AchievementOfTheWeek(
             string(achievement.get("Title")) if isinstance(achievement, dict) else None,
             string(game.get("Title")) if isinstance(game, dict) else None,
-            string(console.get("Name")) if isinstance(console, dict) else None,
+            string(console.get("Title")) if isinstance(console, dict) else None,
             api_time(data.get("StartAt")),
         ))
         ctx.report(JobProgress("Events", 1, 1))

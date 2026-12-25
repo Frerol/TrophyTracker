@@ -144,7 +144,10 @@ unless expressly described as UI-thread methods.
 class WebApi:
     def __init__(self, session_factory: Callable[[], requests.Session] = requests.Session,
                  *, monotonic: Callable[[], float] = time.monotonic,
-                 clock: Callable[[], datetime] = utc_now) -> None: ...
+                 clock: Callable[[], datetime] = utc_now, cooldown_path: Path | None = None,
+                 check_account: Callable[[int], object] | None = None) -> None: ...
+    def artwork_allowed(self) -> bool: ...
+    def artwork_rate_limited(self, hint: str | None, server_date: str | None) -> None: ...
     def get(self, endpoint: str, credentials: Credentials,
             parameters: Mapping[str, str | int], token: Cancellation,
             *, bulk: bool = False) -> JSONValue: ...
@@ -157,6 +160,7 @@ class SyncSummary:
     new_events: int = 0
     rematched: int = 0
     remaining_unmatched: int = 0
+    notice: str | None = None
 
 class ActivityCard:
     username: str
@@ -178,6 +182,7 @@ class ActivityResult:
     failed: bool
     retry_seconds: int
     error: str | None = None
+    rate_limited: bool = False
 
 class LiveAchievement:
     definition: Achievement
@@ -199,6 +204,9 @@ class Sync:
     def __init__(self, foundation: Foundation, api: WebApi,
                  rematch: Callable[[int, Cancellation], int],
                  *, clock: Callable[[], datetime] = utc_now) -> None: ...
+    def refresh_registry(self, ctx: JobContext) -> tuple[int, ...]: ...
+    def fetch_catalog(self, ctx: JobContext, console_ids: tuple[int, ...], *,
+                      if_stale: bool = False) -> SyncSummary: ...
     def combined(self, ctx: JobContext) -> SyncSummary: ...
     def profile(self, ctx: JobContext, *, force: bool = True) -> SyncSummary: ...
     def events(self, ctx: JobContext) -> SyncSummary: ...
@@ -223,10 +231,20 @@ or their lack of offset. Each worker uses its own requests session.
 `WebApi.get` takes an endpoint basename without authenticated parameters and
 never lets caller parameters override `z` or `y`.
 The `Sync` methods require `ctx.account_id`; raise `ValidationError` when absent.
-`profile(force=False)` skips fresh cached statistics. Combined runs catalog,
-profile, then events. Each unit commits independently. Call
-`finish_event_discovery` after a complete event roster is known and include
-the roster IDs and event IDs seen during the combined catalog phase.
+`profile(force=False)` skips fresh cached statistics. Combined refreshes the
+console registry, the lists and hashes of the consoles in use, the event list,
+the profile, and the Achievement of the Week. Each unit commits independently.
+Event progress comes from the completion pages; `game_detail` fetches it for a
+single event. `finish_event_discovery` runs after the event list is saved.
+`fetch_catalog` fetches the given consoles, and with `if_stale` only those
+whose list is missing or older than 30 days.
+
+A 429 response starts one cooldown shared by every request, including artwork.
+`sync/cooldown.py` keeps it in `ra-cooldown` in the data directory, outside the
+database, so it survives a restart, an account change and a restore. Bulk jobs
+hold waits up to 60 seconds and report them through
+`Cancellation.wait_with_status`. Longer waits raise `RateLimitError`, whose
+`retry_seconds` gives the remaining time.
 `game_detail` serves a fresh account/game snapshot or fetches the game progress
 endpoint. At ten minutes the snapshot expires. A successful fetch replaces the
 set atomically and a failed or cancelled response leaves the prior set available.
@@ -543,8 +561,8 @@ def create_library(services: Services, shell: ShellPort) -> Page: ...
 def create_folders_dialog(services: Services, shell: ShellPort, parent: QWidget) -> QDialog: ...
 ```
 
-The folder editor is shared by Library and the planned Settings folder
-section. It captures the displayed account when opening and routes scan
+The folder editor belongs to Library. Settings edits the same folders through
+the system editor. It captures the displayed account when opening and routes scan
 work through the coordinator. Library owns the virtualized cover grid, match
 picker, visible summaries and artwork invalidation. After eligible
 coordinated actions settle, schedule automatic hash retrieval with the original
@@ -565,7 +583,7 @@ class AchievementPage(Page):
 `open_game` and `open_achievement` push these pages onto the shell detail stack.
 Home's Explorer, Continue Playing, Library and Lists retain their origin widgets.
 The achievement route inherits the game page's mode. Back or Alt+Left returns to
-the previous widget. Awards opens event links externally. Each detail page
+the previous widget. Awards opens an event as a game detail page. Each detail page
 paints its local snapshot before requesting a refresh. Hiding the page cancels
 its pending requests. Only visible achievement rows request badges, through the
 existing artwork budgets. The shared launch selector supplies the displayed ROM
@@ -922,6 +940,15 @@ class Catalog:
     def __init__(self, db: Database) -> None: ...
     def save_consoles(self, consoles: Iterable[Console]) -> None: ...
     def consoles(self) -> tuple[Console, ...]: ...
+    def configurable_consoles(self) -> tuple[Console, ...]: ...
+    def console_name(self, console_id: int, fallback: str | None = None) -> str: ...
+    def save_registry(self, consoles: tuple[Console, ...]) -> None: ...
+    def registry_ids(self) -> tuple[int, ...]: ...
+    def save_console_list(self, console_id: int, entries: tuple[tuple[Game, tuple[str, ...]], ...],
+                          checked_at: datetime) -> None: ...
+    def console_list_fetched_at(self, console_id: int) -> datetime | None: ...
+    def list_coverage(self) -> frozenset[int]: ...
+    def system_console_ids(self, account_id: int) -> tuple[int, ...]: ...
     def save_games(self, games: Iterable[Game]) -> None: ...
     def game(self, game_id: int) -> Game | None: ...
     def search(self, account_id: int | None, criteria: CatalogFilter=CatalogFilter(), *, limit: int | None=None, offset: int=0) -> tuple[CatalogRow, ...]: ...
@@ -939,6 +966,36 @@ class Catalog:
     def missing_hash_consoles(self, account_id: int) -> tuple[int, ...]: ...
 
 ```
+
+`list_coverage` names the consoles whose game list was fetched, so that a
+partial catalog is never shown as complete. `console_names.py` holds the
+console names known offline; names from RetroAchievements take precedence.
+
+### `trophytracker.systems`
+
+```python
+class SystemConfiguration:
+    console: Console
+    emulator: EmulatorConfig | None
+    folders: tuple[RomFolder, ...]
+    has_game_list: bool = False
+
+class SystemsSnapshot:
+    consoles: tuple[Console, ...]
+    systems: dict[int, SystemConfiguration]
+    unassigned: tuple[RomFolder, ...]
+    counts: dict[Path, int]
+
+def read_systems(foundation: Foundation, account_id: int | None, token: Cancellation, *,
+                 count_roms: bool = False) -> SystemsSnapshot: ...
+def save_system(foundation: Foundation, account_id: int | None, console_id: int,
+                emulator: EmulatorConfig | None, original: SystemConfiguration | None,
+                paths: tuple[Path, ...], token: Cancellation) -> tuple[RomFolder, ...]: ...
+```
+
+A system joins a console's shared emulator with the displayed account's ROM
+folders. `save_system` stores both parts in one transaction and returns the
+newly assigned folders.
 
 ### `trophytracker.lists`
 
@@ -1024,12 +1081,13 @@ class Emulators:
 
 ```python
 class Cancellation:
-    def __init__(self) -> None: ...
+    def __init__(self, report_wait: Callable[[str | None], None] | None = None) -> None: ...
     def cancel(self) -> None: ...
     @property
     def cancelled(self) -> bool: ...
     def check(self) -> None: ...
     def wait(self, seconds: float) -> None: ...
+    def wait_with_status(self, seconds: float, message: str) -> None: ...
 
 class JobState(StrEnum):
     RUNNING = 'running'
