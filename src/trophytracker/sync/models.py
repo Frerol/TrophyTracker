@@ -19,6 +19,22 @@ class SyncSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class Comment:
+    author: str
+    text: str
+    submitted: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Comments:
+    """The most recent comments, newest first, and how many exist."""
+
+    items: tuple[Comment, ...]
+    total: int
+    checked_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ActivityCard:
     username: str
     avatar: str | None = None

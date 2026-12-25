@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ..domain import (AchievementOfTheWeek, Award, Completion, Console, Credentials, Game, GameDetail,
                       MetadataKind, ProfileStats)
@@ -12,8 +12,9 @@ from ..errors import Cancelled, NotFoundError, RateLimitError, RequestError, Val
 from ..foundation import Foundation
 from ..jobs import Cancellation, JobContext, JobProgress
 from .api import WebApi, utc_now
+from .comments import COMMENT_LIMIT, KINDS, decode_comments
 from .detail import decode_detail, detail_due
-from .models import ActivityCard, ActivityResult, NowPlayingResult, SyncSummary
+from .models import ActivityCard, ActivityResult, Comments, NowPlayingResult, SyncSummary
 from .normalize import Row, api_time, definitions, digest_list, image_url, integer, object_response, rows, string
 from .polling import activity, now_playing
 
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
     from ..launch import LocalSession
 
 _EVENTS = 101
+_COMMENT_FRESHNESS = timedelta(minutes=10)
+_COMMENT_CACHE = 64
 _LIST_FRESHNESS = timedelta(days=30)
 _BEATEN = {"beaten-softcore", "beaten-hardcore", "completed", "mastered"}
 _REGULAR_AWARDS = {"Game Beaten", "Mastery/Completion"}
@@ -62,6 +65,7 @@ class Sync:
         self._rematch = rematch
         self._clock = clock
         self._attempted_consoles: set[int] = set()
+        self._comments: dict[tuple[str, int], Comments] = {}
 
     def _owner(self, ctx: JobContext, account_id: int) -> None:
         ctx.token.check()
@@ -241,6 +245,24 @@ class Sync:
             if prior is not None and (cached is not None or prior.unlocked):
                 detail = replace(detail, completion=prior)
         return detail
+
+    def comments(self, account_id: int, kind: Literal["game", "achievement"], identifier: int,
+                 token: Cancellation, *, force: bool = False) -> Comments:
+        """Read the latest comments, kept in memory for a short while."""
+        token.check()
+        key = kind, identifier
+        cached = self._comments.get(key)
+        if cached is not None and not force and self._clock() - cached.checked_at < _COMMENT_FRESHNESS:
+            return cached
+        response = self._api.get("API_GetComments.php", self._foundation.accounts.credentials(account_id),
+                                 {"t": KINDS[kind], "i": identifier, "c": COMMENT_LIMIT,
+                                  "sort": "-submitted"}, token)
+        comments = decode_comments(response, self._clock())
+        token.check()
+        if len(self._comments) >= _COMMENT_CACHE:
+            self._comments.clear()
+        self._comments[key] = comments
+        return comments
 
     def events(self, ctx: JobContext) -> SyncSummary:
         credentials = self._foundation.accounts.credentials(_account_id(ctx))

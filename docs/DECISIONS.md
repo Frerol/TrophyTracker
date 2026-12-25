@@ -262,5 +262,7 @@
   Enter, so the separate View achievement button is gone. Type, rarity, the
   missable notice, author, dates and recent unlocks have no stored source yet
   and are left out.
-- PLAN-LOOK-5: View comments opens `/game/{id}/comments` and
-  `/achievement/{id}/comments` on RetroAchievements.
+- PLAN-COMMENT-1: Each page asks for the 25 most recent comments, newest first,
+  and reuses them for ten minutes. Refresh progress also refreshes them. The
+  link opens `/game/{id}/comments` or `/achievement/{id}/comments`. Avatars
+  are initials, so that comments cost a single request.

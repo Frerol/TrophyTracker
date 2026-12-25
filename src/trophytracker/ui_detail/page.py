@@ -1,7 +1,10 @@
 """Shared account, cache and game actions for contextual detail screens."""
+from __future__ import annotations
+
 from dataclasses import replace
 from datetime import UTC, datetime
 import re
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
@@ -18,6 +21,9 @@ from ..ui_shell.ports import Display, Page, Services, ShellPort
 from ..ui_shell.theme import PAGE_MARGINS
 from .badges import greyscale, pixmap
 from .data import LocalDetail, read_local
+
+if TYPE_CHECKING:
+    from .comments import CommentsPanel
 
 
 def plain(text: str = "", role: str = "secondary") -> QLabel:
@@ -82,6 +88,7 @@ class DetailPage(Page):
         self._list_token: Cancellation | None = None
         self._launch_error = False
         self._installation_read: Cancellation | None = None
+        self.comments_panel: CommentsPanel | None = None
 
         kind, identifier = ("achievement", achievement_id) if achievement_id else ("game", game_id)
         self.layout_main = QVBoxLayout(self)
@@ -114,8 +121,8 @@ class DetailPage(Page):
         self.ra = Button("Open on RA")
         self.ra.setToolTip("Open this page on RetroAchievements in the browser")
         self.ra.clicked.connect(lambda: external(kind, identifier))
-        self.comments = Button("View comments")
-        self.comments.setToolTip("Open the comments on RetroAchievements in the browser")
+        self.comments = Button("Comment on RA", compact=True)
+        self.comments.setToolTip("Open the comments on RetroAchievements in the browser to write or reply")
         self.comments.clicked.connect(lambda: external(kind, identifier, "/comments"))
         self.installation = plain()
         self.rom_path = ElidedLabel("", "caption", middle=True)
@@ -145,6 +152,8 @@ class DetailPage(Page):
         for token in (self._read, self._fetch, self._art, self._play, self._list_token, self._installation_read):
             if token is not None:
                 token.cancel()
+        if self.comments_panel is not None:
+            self.comments_panel.stop()
         if self._art is not None:
             self._art_request = None
         self._read = self._fetch = self._art = self._play = self._list_token = self._installation_read = None
@@ -172,6 +181,11 @@ class DetailPage(Page):
         request = self.shell.submit(lambda token: read_local(services, account_id, game_id, token),
                                     done, failed, display=self.display)
         self._read = request
+        self._load_comments()
+
+    def _load_comments(self, *, force: bool = False) -> None:
+        if self._visible and self.comments_panel is not None:
+            self.comments_panel.load(self.display, force=force)
 
     def _show_problem(self, title: str, body: str, *, sign_in: bool = False) -> None:
         self.status.clear()
@@ -182,6 +196,7 @@ class DetailPage(Page):
     def _explicit_refresh(self) -> None:
         self.refresh_local_actions()
         self._refresh_progress(force=True)
+        self._load_comments(force=True)
 
     def _refresh_progress(self, *, force: bool) -> None:
         account = self.display.account

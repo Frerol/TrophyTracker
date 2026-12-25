@@ -2,18 +2,21 @@
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QBoxLayout, QHeaderView, QHBoxLayout, QSizePolicy, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QBoxLayout, QHeaderView, QHBoxLayout, QSizePolicy, QStackedWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from ..artwork import ArtRequest
 from ..domain import DetailAchievement, ModeUnlock
 from ..ui_home.widgets import image_slot, scroll_area
 from ..ui_shell.components import (
-    Button, ChipGroup, FlowLayout, Message, Panel, pill_combo, progress_bar, status_pill,
+    Button, ChipGroup, FlowLayout, Message, Panel, Switch, pill_combo, progress_bar,
+    status_pill, tab_bar,
 )
 from ..ui_shell.console_labels import console_abbreviation
 from ..ui_shell.ports import AchievementRoute, Display, Services, ShellPort
 from .badges import BADGE_SIZE, BadgeTable, badge_request
+from .comments import CommentsPanel
 from .page import DetailPage, date_text, external, plain
 from .rows import ROW_HEIGHT, UNLOCKED_ROLE, AchievementDelegate
 
@@ -105,14 +108,32 @@ class GamePage(DetailPage):
         self.side = scroll_area(self._build_side())
         self.side.setFixedWidth(300)
         columns.addWidget(self.side)
-        content = QVBoxLayout()
+        right = QVBoxLayout()
+        right.setSpacing(14)
+        columns.addLayout(right, 1)
+        self.tabs = tab_bar("Game sections")
+        self.tabs.addTab("Achievements")
+        self.tabs.addTab("Comments")
+        right.addWidget(self.tabs)
+        self.sections = QStackedWidget()
+        self.tabs.currentChanged.connect(self.sections.setCurrentIndex)
+        right.addWidget(self.sections, 1)
+        achievements = QWidget()
+        content = QVBoxLayout(achievements)
+        content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(14)
-        columns.addLayout(content, 1)
+        self.sections.addWidget(achievements)
+        self.comments_panel = CommentsPanel(services, shell, "game", game_id, self.comments)
+        self.comments_panel.loaded.connect(
+            lambda total: self.tabs.setTabText(1, f"Comments {total:,}" if total else "Comments"))
+        self.sections.addWidget(scroll_area(self.comments_panel))
 
         self.filter = ChipGroup("Achievement filter", ("All", "Unlocked", "Missing"))
         self.filter.currentIndexChanged.connect(self._render_rows)
-        self.mode = pill_combo("Achievement mode", ("Hardcore", "Softcore"))
-        self.mode.currentIndexChanged.connect(self._render_rows)
+        self.mode = Switch("Hardcore")
+        self.mode.setToolTip("On shows hardcore unlocks; off shows softcore unlocks")
+        self.mode.setChecked(True)
+        self.mode.toggled.connect(self._render_rows)
         self.sort = pill_combo("Sort achievements", ("Set order", "Points (high to low)", "Title (A–Z)"))
         self.sort.currentIndexChanged.connect(self._render_rows)
         self.controls = QBoxLayout(QBoxLayout.Direction.LeftToRight)
@@ -195,7 +216,7 @@ class GamePage(DetailPage):
         self.community.clicked.connect(self._discussion)
         self.community.hide()
         actions = FlowLayout()
-        for button in (self.add, self.ra, self.comments, self.community):
+        for button in (self.add, self.ra, self.community):
             button.setProperty("compact", True)
             actions.addWidget(button)
         side.addLayout(actions)
@@ -220,7 +241,7 @@ class GamePage(DetailPage):
 
     @property
     def hardcore(self) -> bool:
-        return self.mode.currentIndex() == 0
+        return self.mode.isChecked()
 
     def set_display(self, display: Display) -> None:
         super().set_display(display)
@@ -325,7 +346,7 @@ class GamePage(DetailPage):
             via_hardcore = not hard and _softcore_via_hardcore(row)
             for column, value in enumerate((row.title or "Title unavailable", row.description or "Description unavailable",
                                             str(row.points) if row.points is not None else _UNAVAILABLE,
-                                            state_text(row.mode(hard), self.mode.currentText(),
+                                            state_text(row.mode(hard), "Hardcore" if hard else "Softcore",
                                                        via_hardcore=via_hardcore))):
                 item = QTableWidgetItem(value)
                 if column == 0:
@@ -406,7 +427,7 @@ class AchievementPage(DetailPage):
         row.addLayout(metadata, 1)
         actions = QVBoxLayout()
         actions.setSpacing(8)
-        for button in (self.play, self.configure, self.ra, self.comments):
+        for button in (self.play, self.configure, self.ra):
             actions.addWidget(button)
         actions.addStretch()
         row.addLayout(actions)
@@ -423,6 +444,10 @@ class AchievementPage(DetailPage):
         progress.addLayout(states)
         progress.addWidget(plain("Progress is refreshed from RetroAchievements. "
                                  "TrophyTracker does not detect unlocks itself."))
+        self.comments_panel = CommentsPanel(services, shell, "achievement", route.achievement_id, self.comments)
+        self._main = main
+        self._comments_at = main.count()
+        main.addWidget(self.comments_panel)
         main.addStretch(1)
 
         self.aside = QWidget()
@@ -454,6 +479,11 @@ class AchievementPage(DetailPage):
         narrow = self.width() < 960
         self.columns.setDirection(QBoxLayout.Direction.TopToBottom if narrow
                                   else QBoxLayout.Direction.LeftToRight)
+        # In one column, a long list of comments comes after everything else.
+        if narrow and self.columns.indexOf(self.comments_panel) < 0:
+            self.columns.addWidget(self.comments_panel)
+        elif not narrow and self._main.indexOf(self.comments_panel) < 0:
+            self._main.insertWidget(self._comments_at, self.comments_panel)
         self.aside.setMinimumWidth(0 if narrow else 290)
         self.aside.setMaximumWidth(16777215 if narrow else 290)
 

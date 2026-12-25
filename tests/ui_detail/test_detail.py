@@ -8,7 +8,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QLineEdit, QVBoxLayout,
+    QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
 
 from tests.support import FoundationTest, NOW
@@ -53,8 +53,15 @@ class FakeApi:
         self.error = None
         self.calls = []
         self.before_return = None
+        self.comments = {"Count": 0, "Total": 0, "Results": []}
+        self.comment_calls = []
 
     def get(self, endpoint, credentials, parameters, token):
+        if endpoint == "API_GetComments.php":
+            self.comment_calls.append(parameters)
+            if self.error:
+                raise self.error
+            return self.comments
         self.calls.append((endpoint, credentials.account.id, parameters))
         if self.before_return:
             self.before_return()
@@ -241,18 +248,74 @@ class DetailWindowTests(DetailFixture):
             self.assertIn("Locked · No unlock date recorded", chip.text())
         QTest.keyClick(achievement, Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
         self.wait(lambda: self.window._active_page() is page)
-        self.assertEqual((page.mode.currentIndex(), page.filter.currentIndex(), page.sort.currentIndex()), (0, 2, 1))
+        self.assertEqual((page.hardcore, page.filter.currentIndex(), page.sort.currentIndex()), (True, 2, 1))
         self.assertEqual(page.table.currentRow(), 0)
         page.back_button.click()
         self.assertIs(self.window._active_page(), root)
         self.assertEqual(root.query.selectedText(), "Met")
+
+    def test_comments_load_by_themselves_and_are_read_only(self) -> None:
+        """PLAN-COMMENT-1, PLAN-LOOK-5: plain text, author, date and a link to the website."""
+        self.api.comments = {"Count": 2, "Total": 30, "Results": [
+            {"User": "MarbleFox", "Submitted": "2026-12-20T11:22:23.000000Z", "CommentText": "<b>Go left</b> first"},
+            {"User": "KiteNorth", "Submitted": None, "CommentText": "Second"},
+            {"User": "Empty", "Submitted": None, "CommentText": " "}]}
+        page = self.open_game()
+        self.wait(lambda: page.comments_panel.comments is not None)
+        self.assertEqual(self.api.comment_calls, [{"t": 1, "i": GAME, "c": 25, "sort": "-submitted"}])
+        self.assertEqual(page.tabs.tabText(1), "Comments 30")
+        page.tabs.setCurrentIndex(1)
+        texts = [label.text() for label in page.comments_panel.findChildren(QLabel)]
+        self.assertIn("<b>Go left</b> first", texts)
+        self.assertIn("MarbleFox", texts)
+        self.assertIn("Date unavailable", texts)
+        self.assertNotIn("Empty", texts)
+        self.assertTrue(all(label.textFormat() is Qt.TextFormat.PlainText
+                            for label in page.comments_panel.findChildren(QLabel) if label.text()))
+        self.assertIn("2 most recent", page.comments_panel.note.text())
+        self.assertEqual(page.comments_panel.findChildren(QLineEdit), [])
+
+        self.window.open_achievement(AchievementRoute(GAME, 35))
+        achievement = self.window._active_page()
+        self.wait(lambda: achievement.comments_panel.comments is not None)
+        self.assertEqual(self.api.comment_calls[-1]["t"], 2)
+        self.assertEqual(self.api.comment_calls[-1]["i"], 35)
+        for width in (1024, 1240):
+            self.window.resize(width, 720)
+            APP.processEvents()
+            self.assertEqual(achievement.columns.indexOf(achievement.comments_panel) >= 0, width == 1024)
+        self.window.back()
+        self.assertEqual(len(self.api.comment_calls), 2)
+        # Opening the game again within ten minutes uses the comments in memory.
+        self.window.back()
+        page = self.open_game()
+        self.wait(lambda: page.comments_panel.comments is not None)
+        self.assertEqual(len(self.api.comment_calls), 2)
+        page.refresh_button.click()
+        self.wait(lambda: len(self.api.comment_calls) == 3)
+
+    def test_comment_failure_keeps_the_page_usable(self) -> None:
+        """PLAN-COMMENT-1, PLAN-LOOK-8."""
+        self.cache()
+        self.api.error = RequestError("API_GetComments.php failed to connect.")
+        page = self.open_game()
+        panel = page.comments_panel
+        self.wait(lambda: panel.problem.title.text() == "Could not load comments")
+        self.assertNotIn("API_", panel.problem.body.text())
+        self.assertEqual(page.table.rowCount(), 42)
+        self.api.error = None
+        panel.problem.findChild(QPushButton).click()
+        self.wait(lambda: panel.comments is not None)
+        self.assertEqual(panel.note.text(), "No comments yet.")
+        self.assertTrue(panel.problem.isHidden())
 
     def test_rows_open_once_by_mouse_and_describe_themselves(self) -> None:
         """PLAN-GAME-4, PLAN-LOOK-5, GUI-ACCESS-1."""
         page = self.open_game()
         self.assertEqual(page.summaries[True].summary, "34/42 achievements · 390/500 points")
         # The list uses the whole height beside the game panel.
-        self.wait(lambda: page.table.geometry().bottom() >= page.side.geometry().bottom() - 2)
+        self.wait(lambda: page.table.mapTo(page, page.table.rect().bottomLeft()).y()
+                  >= page.side.geometry().bottom() - 2)
         text = page.table.item(0, 0).data(Qt.ItemDataRole.AccessibleTextRole)
         self.assertIn("points. Unlocked in hardcore.", text)
         with patch.object(self.window, "open_achievement") as opened:
@@ -273,7 +336,7 @@ class DetailWindowTests(DetailFixture):
         self.wait(lambda: "Connection unavailable" in page.problem.body.text())
         self.assertEqual(stamp, page.fresh.text())
         self.assertEqual(page.table.rowCount(), 42)
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         page.filter.setCurrentIndex(1)
         self.assertEqual(page.table.rowCount(), 35)
         no_pause = next(index for index, row in enumerate(page._rows) if row.id == 35)
@@ -313,7 +376,7 @@ class DetailWindowTests(DetailFixture):
         self.window.back()
         self.wait(lambda: self.window._active_page() is page)
 
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         self.assertEqual(page.summaries[False].summary, "34/42 achievements · 390/500 points")
         self.assertEqual(page._rows[0].id, 1)
         self.assertEqual(page.table.item(0, 3).text(), "Unlocked with hardcore")
@@ -486,7 +549,7 @@ class DetailWindowTests(DetailFixture):
     def test_return_retains_achievement_scroll_and_filter(self) -> None:
         """PLAN-ACH-1."""
         page = self.open_game()
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         page.sort.setCurrentIndex(2)
         page.table.setCurrentCell(21, 0)
         scroll = page.table.verticalScrollBar()
@@ -500,7 +563,7 @@ class DetailWindowTests(DetailFixture):
         self.wait(lambda: page._read is None)
         self.assertEqual(scroll.value(), previous)
         self.assertEqual(page.table.currentRow(), 21)
-        self.assertEqual((page.mode.currentIndex(), page.sort.currentIndex()), (1, 2))
+        self.assertEqual((page.hardcore, page.sort.currentIndex()), (False, 2))
 
     def test_library_click_enter_and_menu_keep_play_separate(self) -> None:
         """PLAN-GAME-1, PLAN-GAME-3."""

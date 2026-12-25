@@ -105,12 +105,12 @@ class BadgeOrderTests(DetailFixture):
         hardcore_points = [row.id for row in page._rows]
         self.assertEqual(hardcore_points, [1, *range(2, 35), 35, 42, *range(36, 42)])
 
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         softcore_points = [row.id for row in page._rows]
         self.assertEqual(softcore_points, [1, 35, *range(2, 35), 42, *range(36, 42)])
         page.sort.setCurrentIndex(0)
         self.assertEqual([row.id for row in page._rows], list(range(1, 43)))
-        page.mode.setCurrentIndex(0)
+        page.mode.click()
         self.assertEqual([row.id for row in page._rows], list(range(1, 43)))
 
     def test_unknown_state_is_grouped_with_locked_and_grey(self) -> None:
@@ -155,7 +155,7 @@ class BadgeOrderTests(DetailFixture):
         calls = sum(1 for request in self.badge_calls if request.fragment == "/Badge/35.png")
         self.assertEqual(calls, 1)
 
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         self.scroll_to(page, 0)
         self.wait_row(page, 0)
         self.assertEqual(page.table.item(0, 0).text(), "Achievement 01")
@@ -168,7 +168,7 @@ class BadgeOrderTests(DetailFixture):
         self.assertEqual(sum(1 for request in self.badge_calls
                              if request.fragment == "/Badge/35.png"), 1)
 
-        page.mode.setCurrentIndex(0)
+        page.mode.click()
         self.scroll_to(page, 34)
         self.wait_row(page, 34)
         self.assertTrue(self.is_grey(self.icon_color(page, 34)))
@@ -187,7 +187,7 @@ class BadgeOrderTests(DetailFixture):
 
         page.filter.setCurrentIndex(0)
         self.assertEqual(page._rows[page.table.currentRow()].id, 35)
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         self.assertEqual(page.table.currentRow(), 1)
         self.assertEqual(page._rows[1].id, 35)
         page.table.opened.emit(page.table.currentRow())
@@ -206,7 +206,7 @@ class BadgeOrderTests(DetailFixture):
         self.window.back()
         self.wait(lambda: self.window._active_page() is page)
 
-        page.mode.setCurrentIndex(1)
+        page.mode.click()
         self.window.open_achievement(AchievementRoute(GAME, 35))
         softcore = self.window._active_page()
         self.wait(lambda: not softcore.badge.pixmap().isNull())

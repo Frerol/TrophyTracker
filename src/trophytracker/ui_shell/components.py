@@ -5,8 +5,8 @@ from PySide6.QtGui import (
     QPainter, QPainterPath, QPaintEvent, QPen, QPixmap, QResizeEvent, QShortcut, QShowEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem,
-    QLineEdit, QProgressBar,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QLayout,
+    QLayoutItem, QLineEdit, QProgressBar,
     QPushButton, QSizePolicy, QTabBar, QVBoxLayout, QWidget,
 )
 
@@ -139,6 +139,48 @@ class Button(QPushButton):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+class Switch(QCheckBox):
+    """An on/off switch with its label."""
+
+    _TRACK = QSize(40, 22)
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self) -> QSize:
+        width = self.fontMetrics().horizontalAdvance(self.text())
+        return QSize(self._TRACK.width() + width + 18, max(36, self.fontMetrics().height() + 8))
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def hitButton(self, position: QPoint) -> bool:
+        return self.rect().contains(position)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        track = QRectF(QPoint(3, (self.height() - self._TRACK.height()) // 2), self._TRACK)
+        on = self.isChecked()
+        painter.setPen(QPen(QColor(COLORS["gold" if on else "outline"]), 1))
+        painter.setBrush(QColor(COLORS["gold" if on else "raised"]))
+        painter.drawRoundedRect(track, 11, 11)
+        knob = QRectF(0, 0, 16, 16)
+        knob.moveCenter(track.center())
+        knob.moveLeft(track.right() - 19 if on else track.left() + 3)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(COLORS["on_gold" if on else "secondary"]))
+        painter.drawEllipse(knob)
+        painter.setPen(QColor(COLORS["text"]))
+        painter.drawText(self.rect().adjusted(self._TRACK.width() + 12, 0, 0, 0),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(COLORS["turquoise"]), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(track.adjusted(-2, -2, 2, 2), 13, 13)
 
 
 def search_field(name: str, parent: QWidget | None = None) -> QLineEdit:

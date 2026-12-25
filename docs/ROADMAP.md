@@ -34,6 +34,7 @@ machine, and the Android companion starts only after desktop 1.0.
 - [x] Shared components, sidebar and Home (PLAN-LOOK-2 and PLAN-LOOK-3)
 - [x] Settings with console icons (PLAN-LOOK-6 and PLAN-LOOK-7)
 - [x] Library, game and achievement screens (PLAN-LOOK-4 and PLAN-LOOK-5)
+- [x] Read comments in the game and achievement screens (PLAN-COMMENT-1)
 - [ ] The remaining screens, such as Lists and the catalog (PLAN-LOOK-1)
 - [ ] Shared messages for errors and empty screens (PLAN-LOOK-8): in use on Home,
   Settings, Library and the game and achievement screens
@@ -108,9 +109,8 @@ In this order. The requirements are in sections 15 and 16 of the
    (PLAN-ACHV-1), and the Almost there filter (PLAN-NEAR-1)
 7. Sessions (PLAN-SESSION-2), Statistics (PLAN-STATS-1) and search everywhere
    (PLAN-SEARCH-1)
-8. Reading comments (PLAN-COMMENT-1)
-9. What to play now (PLAN-PICK-1)
-10. Remaining screen states and accessibility review (PLAN-X)
+8. What to play now (PLAN-PICK-1)
+9. Remaining screen states and accessibility review (PLAN-X)
 
 **Done when** these are released on both platforms and two weeks of regular use
 pass without data loss, crashes or a blocking bug.
