@@ -25,8 +25,8 @@ machine, and the Android companion starts only after desktop 1.0.
 
 **Safety and service use**, also in section 16
 
-- [ ] Tell the user when an API key is not in the system vault (PLAN-SAFE-1)
-- [ ] Save a safety copy before a restore (PLAN-SAFE-2) and state what a backup
+- [x] Tell the user when an API key is not in the system vault (PLAN-SAFE-1)
+- [x] Save a safety copy before a restore (PLAN-SAFE-2) and state what a backup
   covers (PLAN-SAFE-3)
 - [ ] Fetch followed-user activity only on request (PLAN-NET-1) and respect the
   full wait time RetroAchievements asks for (PLAN-NET-2)

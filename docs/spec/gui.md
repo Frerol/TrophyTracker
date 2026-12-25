@@ -289,7 +289,7 @@ Acceptance example — Given the Explorer restyle is complete, When a 10,000-gam
 
 ## 16. Accepted additions
 
-The project owner accepted these additions on 2026-12-25. They are **not implemented yet**. Each requirement states its release: 0.1 is the Linux beta, followed by 1.0 and after 1.0. Where one conflicts with an earlier requirement, this section wins once the addition is built.
+The project owner accepted these additions on 2026-12-25. They are built one by one; [the roadmap](../ROADMAP.md) shows which are done. Each requirement states its release: 0.1 is the Linux beta, followed by 1.0 and after 1.0. Where one conflicts with an earlier requirement, this section wins once the addition is built.
 
 ### 16.1 Features
 
