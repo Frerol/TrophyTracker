@@ -1,23 +1,29 @@
 """Shared account, cache and game actions for contextual detail screens."""
+from __future__ import annotations
+
 from dataclasses import replace
 from datetime import UTC, datetime
 import re
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QInputDialog, QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QInputDialog, QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..artwork import ArtRequest, ArtworkImage
 from ..domain import GameDetail
-from ..errors import AuthenticationError, RateLimitError, RequestError, TrackerError
+from ..errors import AuthenticationError, RateLimitError, TrackerError
 from ..jobs import Cancellation
 from ..launch import LaunchResult
 from ..sync.detail import detail_due
-from ..ui_shell.components import Button, label
+from ..ui_shell.components import Button, ElidedLabel, Message, StatusLabel, label
 from ..ui_shell.ports import Display, Page, Services, ShellPort
 from ..ui_shell.theme import PAGE_MARGINS
 from .badges import greyscale, pixmap
 from .data import LocalDetail, read_local
+
+if TYPE_CHECKING:
+    from .comments import CommentsPanel
 
 
 def plain(text: str = "", role: str = "secondary") -> QLabel:
@@ -27,8 +33,8 @@ def plain(text: str = "", role: str = "secondary") -> QLabel:
     return widget
 
 
-def external(kind: str, identifier: int) -> None:
-    QDesktopServices.openUrl(QUrl(f"https://retroachievements.org/{kind}/{identifier}"))
+def external(kind: str, identifier: int, page: str = "") -> None:
+    QDesktopServices.openUrl(QUrl(f"https://retroachievements.org/{kind}/{identifier}{page}"))
 
 
 def date_text(value: datetime | None) -> str:
@@ -82,42 +88,51 @@ class DetailPage(Page):
         self._list_token: Cancellation | None = None
         self._launch_error = False
         self._installation_read: Cancellation | None = None
+        self.comments_panel: CommentsPanel | None = None
 
+        kind, identifier = ("achievement", achievement_id) if achievement_id else ("game", game_id)
         self.layout_main = QVBoxLayout(self)
         self.layout_main.setContentsMargins(*PAGE_MARGINS)
-        self.layout_main.setSpacing(12)
-        top = QHBoxLayout()
+        self.layout_main.setSpacing(16)
+        self._back_width = 560 if achievement_id else 220
         self.back_button = Button("", variant="ghost", compact=True)
+        self.back_button.setProperty("role", "textAction")
         self._set_back_label(back_text)
         self.back_button.clicked.connect(shell.back)
-        top.addWidget(self.back_button)
-        top.addStretch()
         self.refresh_button = Button("Refresh progress", compact=True)
         self.refresh_button.clicked.connect(self._explicit_refresh)
         self.refresh_button.setEnabled(False)
-        if achievement_id is None:
-            top.addWidget(self.refresh_button)
-        self.layout_main.addLayout(top)
 
         self.fresh = plain()
-        self.status = plain("Loading saved information…")
-        self.status.setAccessibleName("Detail status")
-        self.play = Button("Play game" if achievement_id else "Play", variant="primary", compact=True)
+        self.status = StatusLabel("Detail status", "Loading saved information…")
+        self.problem = Message()
+        self.retry = Button("Try again", variant="primary", compact=True)
+        self.retry.clicked.connect(self._explicit_refresh)
+        self.accounts = Button("Open Accounts", variant="primary", compact=True)
+        self.accounts.clicked.connect(shell.manage_accounts)
+        self.problem.add_action(self.retry)
+        self.problem.add_action(self.accounts)
+        self.play = Button("Play now" if achievement_id else "Play", variant="primary")
         self.play.clicked.connect(self._launch)
         self.play.hide()
-        self.configure = Button("Configure emulator", compact=True)
+        self.configure = Button("Configure emulator")
         self.configure.clicked.connect(self._configure)
         self.configure.hide()
-        self.ra = Button("Open on RA", compact=True)
-        self.ra.clicked.connect(lambda: external("achievement" if achievement_id else "game",
-                                                 achievement_id or game_id))
+        self.ra = Button("Open on RA")
+        self.ra.setToolTip("Open this page on RetroAchievements in the browser")
+        self.ra.clicked.connect(lambda: external(kind, identifier))
+        self.comments = Button("Comment on RA", compact=True)
+        self.comments.setToolTip("Open the comments on RetroAchievements in the browser to write or reply")
+        self.comments.clicked.connect(lambda: external(kind, identifier, "/comments"))
         self.installation = plain()
+        self.rom_path = ElidedLabel("", "caption", middle=True)
+        self.rom_path.hide()
         self._clock = QTimer(self, interval=60_000)
         self._clock.timeout.connect(self._update_freshness)
 
     def _set_back_label(self, text: str) -> None:
         self.back_button.setText(self.back_button.fontMetrics().elidedText(
-            text, Qt.TextElideMode.ElideRight, 560))
+            text, Qt.TextElideMode.ElideRight, self._back_width))
         self.back_button.setToolTip(text)
         self.back_button.setAccessibleName(text)
 
@@ -137,6 +152,8 @@ class DetailPage(Page):
         for token in (self._read, self._fetch, self._art, self._play, self._list_token, self._installation_read):
             if token is not None:
                 token.cancel()
+        if self.comments_panel is not None:
+            self.comments_panel.stop()
         if self._art is not None:
             self._art_request = None
         self._read = self._fetch = self._art = self._play = self._list_token = self._installation_read = None
@@ -164,10 +181,22 @@ class DetailPage(Page):
         request = self.shell.submit(lambda token: read_local(services, account_id, game_id, token),
                                     done, failed, display=self.display)
         self._read = request
+        self._load_comments()
+
+    def _load_comments(self, *, force: bool = False) -> None:
+        if self._visible and self.comments_panel is not None:
+            self.comments_panel.load(self.display, force=force)
+
+    def _show_problem(self, title: str, body: str, *, sign_in: bool = False) -> None:
+        self.status.clear()
+        self.retry.setVisible(not sign_in)
+        self.accounts.setVisible(sign_in)
+        self.problem.set_message(title, body)
 
     def _explicit_refresh(self) -> None:
         self.refresh_local_actions()
         self._refresh_progress(force=True)
+        self._load_comments(force=True)
 
     def _refresh_progress(self, *, force: bool) -> None:
         account = self.display.account
@@ -179,6 +208,7 @@ class DetailPage(Page):
         if not force and not detail_due(self.local.progress, datetime.now(UTC)):
             self.status.clear()
             return
+        self.problem.set_message("", "")
         self.status.setText("Refreshing from RetroAchievements…")
         self.refresh_button.setEnabled(False)
         sync, game_id, account_id = self.services.sync, self.game_id, account.id
@@ -199,18 +229,21 @@ class DetailPage(Page):
                 return
             self._fetch = None
             self.refresh_button.setEnabled(True)
-            if isinstance(error, AuthenticationError):
-                message = "RetroAchievements could not authenticate this account. Check its API key in Settings."
+            title = "Could not refresh progress"
+            message = user_error_text(error)
+            sign_in = isinstance(error, AuthenticationError)
+            if sign_in:
+                title = "API key not accepted"
+                message = ("RetroAchievements could not authenticate this account. "
+                           "Check its API key in Settings.")
             elif isinstance(error, RateLimitError):
-                message = user_error_text(error)
-            elif isinstance(error, RequestError):
-                message = f"Unable to refresh progress. {user_error_text(error)}"
-            else:
-                message = user_error_text(error)
+                title = "RetroAchievements asked to wait"
             progress = self.local.progress
             if not progress.achievements and progress.checked_at is None:
                 message += " The achievement list is not available offline."
-            self.status.setText(message)
+            else:
+                message += " The saved information below is still available."
+            self._show_problem(title, message, sign_in=sign_in)
 
         request = self.shell.submit(lambda token: sync.game_detail(account_id, game_id, token, force=force),
                                     done, failed, display=self.display)
@@ -233,13 +266,15 @@ class DetailPage(Page):
         if local.copy is None:
             message = "This game is not in your library."
         elif not local.installed:
-            message = f"ROM file unavailable. Check its location and refresh.\n{local.copy.path}"
+            message = "ROM file unavailable. Check that its folder or drive is connected, then refresh."
         elif local.emulator is None:
-            message = f"No emulator configured · {local.copy.path}"
+            message = "No emulator configured."
         else:
-            emulator = local.emulator.flatpak_id or local.emulator.executable.name
-            message = f"{emulator} · {local.copy.path}"
+            message = f"Emulator: {local.emulator.flatpak_id or local.emulator.executable.name}"
         self.installation.setText(message)
+        self.rom_path.setVisible(local.copy is not None)
+        if local.copy is not None:
+            self.rom_path.set_full_text(str(local.copy.path))
 
     def _configure(self) -> None:
         if self.local and self.local.copy:

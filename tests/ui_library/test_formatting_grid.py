@@ -261,7 +261,7 @@ class GridTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(grid.columns, 3)
         self.assertEqual(grid.card_rect(0).width() >= 200, True)
-        self.assertEqual(grid.play_rect(0).size(), QSize(86, 40))
+        self.assertEqual(grid.play_rect(0).size(), QSize(grid.card_rect(0).width() - 28, 40))
         self.assertTrue(grid.play_enabled(0))
         self.assertTrue(grid.accessible_text(0).startswith("Game 1."))
         self.assertIn("Game Boy Advance", grid.accessible_text(0))

@@ -238,3 +238,33 @@
   its unknown duration instead of losing the session. Session rows are local
   only and are included in backups and portable exports by copying the
   database.
+- PLAN-LOOK-4: The catalog stores only games with achievements, so an
+  unmatched file cannot be told apart from a game without any. A file is "not
+  recognized" when it has no hash, when its console's hashes were never
+  fetched, or when the catalog has a game with the same title, which means
+  another version of the file. Any other unmatched file is listed under No
+  achievements and keeps Play. This replaces the Unmatched filter of GUI-LIB-6
+  to 8 and the cover, title and button sizes of GUI-LIB-10.
+- PLAN-LOOK-4: Folders are checked when Library opens or its data changes, not
+  while the user searches or filters. A folder that is missing, unreadable or
+  empty counts as unavailable, because a disconnected drive often leaves its
+  empty mount folder behind. A file outside every configured folder is checked
+  through its own parent folder. The check is per folder: a single missing file
+  still gets the existing question when the user tries to play it.
+- PLAN-LOOK-4: Each card has one button: Play, How to fix, or Set up emulator.
+  How to fix opens one shared message with the actions for that problem. Play
+  anyway stays available there for a file that is not recognized.
+- PLAN-LOOK-4: Covers are square, so the wide cover area shows the whole cover
+  over a blurred copy of itself. A game without a cover shows two letters of
+  its title on a colour chosen from the title.
+- PLAN-LOOK-5: Game detail shows both modes at once; the mode selector applies
+  to the list and its filters. An achievement row is opened with a click or
+  Enter, so the separate View achievement button is gone. Type, rarity, the
+  missable notice, author, dates and recent unlocks have no stored source yet
+  and are left out.
+- PLAN-COMMENT-1: Each page asks for the 25 most recent comments, newest first,
+  and reuses them for ten minutes. Refresh progress also refreshes them. The
+  link opens `/game/{id}/comments` or `/achievement/{id}/comments`. Avatars
+  are initials, so that comments cost a single request. Only http, https and
+  www addresses become links; a long one is shortened on screen and shown whole
+  in its tooltip.

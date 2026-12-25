@@ -296,6 +296,12 @@ class Catalog:
                 eligible.append(row["id"])
             return tuple(eligible)
 
+    def titles(self, console_id: int) -> tuple[str, ...]:
+        """Titles of a console's games that have achievements."""
+        with self._db.transaction() as db:
+            return tuple(row[0] for row in db.execute(
+                "SELECT title FROM game WHERE console_id=? AND has_achievements=1", (console_id,)))
+
     def missing_hash_consoles(self, account_id: int) -> tuple[int, ...]:
         with self._db.transaction() as db:
             return tuple(row[0] for row in db.execute(

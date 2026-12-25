@@ -2,8 +2,8 @@
 from collections import OrderedDict
 import re
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QKeyEvent, QPixmap
 from PySide6.QtWidgets import QTableWidget
 
 from ..artwork import ArtRequest, ArtworkImage
@@ -11,6 +11,8 @@ from ..errors import Cancelled
 from ..jobs import Cancellation
 from ..ui_shell.ports import Display, Services, ShellPort
 from ..ui_shell.theme import COLORS
+
+BADGE_SIZE = 52
 
 
 def badge_request(badge: str | None, size: int) -> ArtRequest | None:
@@ -51,6 +53,8 @@ class _LoadedBadge:
 
 
 class BadgeTable(QTableWidget):
+    opened = Signal(int)
+
     def __init__(self, services: Services, shell: ShellPort) -> None:
         super().__init__(0, 4)
         self.services = services
@@ -61,12 +65,20 @@ class BadgeTable(QTableWidget):
         self._icons: OrderedDict[ArtRequest, _LoadedBadge] = OrderedDict()
         self._pending: dict[ArtRequest, Cancellation] = {}
         self._painted: set[int] = set()
-        blank = QPixmap(36, 36)
+        blank = QPixmap(BADGE_SIZE, BADGE_SIZE)
         blank.fill(QColor(COLORS["track"]))
         self.fallback = QIcon(blank)
         self.timer = QTimer(self, interval=0, singleShot=True)
         self.timer.timeout.connect(self._visible_badges)
         self.verticalScrollBar().valueChanged.connect(self.schedule)
+        self.clicked.connect(lambda index: self.opened.emit(index.row()))
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.currentRow() >= 0:
+            self.opened.emit(self.currentRow())
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def schedule(self) -> None:
         self.timer.start()

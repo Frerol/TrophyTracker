@@ -1,17 +1,24 @@
 """Game achievement list and single-achievement presentation."""
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHeaderView, QHBoxLayout, QProgressBar, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QBoxLayout, QHeaderView, QHBoxLayout, QSizePolicy, QStackedWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from ..artwork import ArtRequest
 from ..domain import DetailAchievement, ModeUnlock
 from ..ui_home.widgets import image_slot, scroll_area
-from ..ui_shell.components import Button, Panel, status_pill
+from ..ui_shell.components import (
+    Button, ChipGroup, FlowLayout, Message, Panel, Switch, pill_combo, progress_bar,
+    status_pill, tab_bar,
+)
 from ..ui_shell.console_labels import console_abbreviation
 from ..ui_shell.ports import AchievementRoute, Display, Services, ShellPort
-from .badges import BadgeTable, badge_request
+from .badges import BADGE_SIZE, BadgeTable, badge_request
+from .comments import CommentsPanel
 from .page import DetailPage, date_text, external, plain
+from .rows import ROW_HEIGHT, UNLOCKED_ROLE, AchievementDelegate
 
 _UNAVAILABLE = "Unavailable"
 
@@ -50,6 +57,39 @@ def summary_text(earned: int | None, total: int | None,
     return " · ".join(parts)
 
 
+class ModeSummary(QWidget):
+    """Unlocked achievements and points of one mode, with its own bar."""
+
+    def __init__(self, mode: str) -> None:
+        super().__init__()
+        self._mode = mode
+        self.summary = "Progress not loaded yet"
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        row = QHBoxLayout()
+        row.addWidget(plain(mode, ""))
+        self.value = plain()
+        self.value.setAlignment(Qt.AlignmentFlag.AlignRight)
+        row.addWidget(self.value, 1)
+        layout.addLayout(row)
+        self.bar = progress_bar(f"{mode} progress", mode=mode)
+        layout.addWidget(self.bar)
+        self.set_progress(None, None, None, None)
+
+    def set_progress(self, earned: int | None, total: int | None,
+                     earned_points: int | None, total_points: int | None) -> None:
+        self.summary = summary_text(earned, total, earned_points, total_points)
+        text = self.summary.replace(" achievements", "").replace(" points", " pts")
+        self.value.setText("Not loaded yet" if self.summary == "Progress not loaded yet" else text)
+        self.setAccessibleName(f"{self._mode}: {self.summary}")
+        known = earned is not None and bool(total)
+        self.bar.setVisible(known)
+        if known:
+            self.bar.setRange(0, total)
+            self.bar.setValue(earned)
+
+
 def set_tone(widget, tone: str) -> None:
     widget.setProperty("tone", tone)
     widget.style().unpolish(widget)
@@ -62,103 +102,146 @@ class GamePage(DetailPage):
         self._rows: tuple[DetailAchievement, ...] = ()
         self._shown_mode = True
         self._rendered = False
-        header = Panel()
-        header_layout = QHBoxLayout(header)
-        self.cover = image_slot(112, "")
-        self.cover.setAccessibleName("Game cover")
-        header_layout.addWidget(self.cover)
-        metadata = QVBoxLayout()
-        self.title = plain("Game details", "title")
-        self.console = plain()
-        metadata.addWidget(self.title)
-        metadata.addWidget(self.console)
-        metadata.addWidget(self.installation)
-        actions = QHBoxLayout()
-        self.add = Button("Add to list", compact=True)
-        self.add.setEnabled(False)
-        self.add.clicked.connect(lambda: self.add_to_list(self.add))
-        self.community = Button("Discussion", variant="ghost", compact=True)
-        self.community.clicked.connect(self._discussion)
-        self.community.hide()
-        for button in (self.play, self.configure, self.add, self.ra, self.community):
-            actions.addWidget(button)
-        actions.addStretch()
-        metadata.addLayout(actions)
-        header_layout.addLayout(metadata, 1)
-        self.layout_main.addWidget(header)
+        columns = QHBoxLayout()
+        columns.setSpacing(20)
+        self.layout_main.addLayout(columns, 1)
+        self.side = scroll_area(self._build_side())
+        self.side.setFixedWidth(300)
+        columns.addWidget(self.side)
+        right = QVBoxLayout()
+        right.setSpacing(14)
+        columns.addLayout(right, 1)
+        self.tabs = tab_bar("Game sections")
+        self.tabs.addTab("Achievements")
+        self.tabs.addTab("Comments")
+        right.addWidget(self.tabs)
+        self.sections = QStackedWidget()
+        self.tabs.currentChanged.connect(self.sections.setCurrentIndex)
+        right.addWidget(self.sections, 1)
+        achievements = QWidget()
+        content = QVBoxLayout(achievements)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(14)
+        self.sections.addWidget(achievements)
+        self.comments_panel = CommentsPanel(services, shell, "game", game_id, self.comments)
+        self.comments_panel.loaded.connect(
+            lambda total: self.tabs.setTabText(1, f"Comments {total:,}" if total else "Comments"))
+        self.sections.addWidget(scroll_area(self.comments_panel))
 
-        summary = Panel()
-        summary_layout = QVBoxLayout(summary)
-        selectors = QHBoxLayout()
-        self.account = plain("", "heading")
-        selectors.addWidget(self.account, 1)
-        self.mode = QComboBox()
-        self.mode.setAccessibleName("Achievement mode")
-        self.mode.addItems(("Hardcore", "Softcore"))
-        self.mode.currentIndexChanged.connect(self._render_rows)
-        selectors.addWidget(self.mode)
-        summary_layout.addLayout(selectors)
-        self.metrics = plain("Progress unavailable")
-        summary_layout.addWidget(self.metrics)
-        self.bar = QProgressBar()
-        self.bar.setAccessibleName("Mode progress")
-        self.bar.setFixedHeight(10)
-        self.bar.setTextVisible(False)
-        self.bar.hide()
-        summary_layout.addWidget(self.bar)
-        self.layout_main.addWidget(summary)
-
-        controls = QHBoxLayout()
-        controls.addWidget(plain("Achievements", "heading"), 1)
-        self.filter = QComboBox()
-        self.filter.setAccessibleName("Achievement filter")
-        self.filter.addItems(("All", "Unlocked", "Missing"))
-        widest = self.filter.fontMetrics().horizontalAdvance("Unlocked (999)")
-        self.filter.setMinimumWidth(widest + 56)
+        self.filter = ChipGroup("Achievement filter", ("All", "Unlocked", "Missing"))
         self.filter.currentIndexChanged.connect(self._render_rows)
-        controls.addWidget(self.filter)
-        self.sort = QComboBox()
-        self.sort.setAccessibleName("Sort achievements")
-        self.sort.addItems(("Set order", "Points (high to low)", "Title (A–Z)"))
+        self.mode = Switch("Hardcore")
+        self.mode.setToolTip("On shows hardcore unlocks; off shows softcore unlocks")
+        self.mode.setChecked(True)
+        self.mode.toggled.connect(self._render_rows)
+        self.sort = pill_combo("Sort achievements", ("Set order", "Points (high to low)", "Title (A–Z)"))
         self.sort.currentIndexChanged.connect(self._render_rows)
-        controls.addWidget(self.sort)
-        self.layout_main.addLayout(controls)
+        self.controls = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.controls.setSpacing(10)
+        self.controls.addWidget(self.filter, 1)
+        selectors = QHBoxLayout()
+        selectors.setSpacing(8)
+        selectors.addWidget(self.mode)
+        selectors.addWidget(self.sort)
+        selectors.addStretch()
+        self.controls.addLayout(selectors)
+        content.addLayout(self.controls)
+        content.addWidget(self.problem)
         self.table = BadgeTable(services, shell)
+        self.table.setProperty("role", "cards")
         self.table.setAccessibleName("Achievements")
-        self.table.setIconSize(QSize(36, 36))
+        self.table.setIconSize(QSize(BADGE_SIZE, BADGE_SIZE))
         self.table.setHorizontalHeaderLabels(("Achievement", "Description", "Points", "State"))
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.setColumnWidth(2, 80)
-        self.table.setColumnWidth(3, 178)
+        self.table.setItemDelegate(AchievementDelegate(self.table))
+        # The delegate paints the whole row in the first column.
+        for column in (1, 2, 3):
+            self.table.setColumnHidden(column, True)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().hide()
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(58)
+        self.table.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
         self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(True)
+        self.table.setMouseTracking(True)
+        self.table.viewport().setAutoFillBackground(False)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        self.table.activated.connect(lambda index: self._open(index.row()))
-        self.layout_main.addWidget(self.table, 1)
-        self.empty = plain("Loading achievement list…")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.layout_main.addWidget(self.empty, 1)
+        self.table.verticalScrollBar().setSingleStep(ROW_HEIGHT // 2)
+        self.table.opened.connect(self._open)
+        content.addWidget(self.table, 1)
+        self.empty = Message("Loading achievement list…", icon="i")
+        self.show_all = Button("Show all achievements", compact=True)
+        self.show_all.clicked.connect(lambda: self.filter.setCurrentIndex(0))
+        self.show_all.hide()
+        self.empty.add_action(self.show_all)
+        content.addWidget(self.empty)
+        content.addStretch()
         self.table.hide()
-        footer = QHBoxLayout()
-        footer.addWidget(self.fresh, 1)
-        self.view = Button("View achievement", compact=True)
-        self.view.setEnabled(False)
-        self.view.clicked.connect(lambda: self._open(self.table.currentRow()))
-        self.table.itemSelectionChanged.connect(lambda: self.view.setEnabled(bool(self.table.selectedItems())))
-        footer.addWidget(self.view)
-        self.layout_main.addLayout(footer)
-        self.layout_main.addWidget(self.status)
+
+    def _build_side(self) -> Panel:
+        panel = Panel()
+        side = QVBoxLayout(panel)
+        side.setContentsMargins(16, 12, 16, 16)
+        side.setSpacing(12)
+        side.addWidget(self.back_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.cover = image_slot(160)
+        self.cover.setAccessibleName("Game cover")
+        side.addWidget(self.cover, alignment=Qt.AlignmentFlag.AlignHCenter)
+        heading = QVBoxLayout()
+        heading.setSpacing(2)
+        self.title = plain("Game details", "dialogTitle")
+        self.console = plain()
+        heading.addWidget(self.title)
+        heading.addWidget(self.console)
+        side.addLayout(heading)
+        self.account = plain("", "caption")
+        side.addWidget(self.account)
+        self.event_progress = plain()
+        self.event_progress.hide()
+        side.addWidget(self.event_progress)
+        self.summaries = {True: ModeSummary("Hardcore"), False: ModeSummary("Softcore")}
+        for summary in self.summaries.values():
+            side.addWidget(summary)
+        side.addWidget(self.play)
+        side.addWidget(self.configure)
+        side.addWidget(self.installation)
+        side.addWidget(self.rom_path)
+        self.add = Button("Add to list", compact=True)
+        self.add.setEnabled(False)
+        self.add.clicked.connect(lambda: self.add_to_list(self.add))
+        self.community = Button("Discussion", compact=True)
+        self.community.setToolTip("Open the game's forum topic in the browser")
+        self.community.clicked.connect(self._discussion)
+        self.community.hide()
+        actions = FlowLayout()
+        for button in (self.add, self.ra, self.community):
+            button.setProperty("compact", True)
+            actions.addWidget(button)
+        side.addLayout(actions)
+        side.addWidget(self.fresh)
+        side.addWidget(self.refresh_button)
+        side.addWidget(self.status)
+        side.addStretch()
+        return panel
+
+    def _show_problem(self, title: str, body: str, *, sign_in: bool = False) -> None:
+        super()._show_problem(title, body, sign_in=sign_in)
+        if not self.local.progress.achievements:
+            # The problem already explains why there is no list.
+            self.empty.hide()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        narrow = self.width() < 960
+        self.side.setFixedWidth(272 if narrow else 300)
+        self.controls.setDirection(QBoxLayout.Direction.TopToBottom if narrow
+                                   else QBoxLayout.Direction.LeftToRight)
 
     @property
     def hardcore(self) -> bool:
-        return self.mode.currentIndex() == 0
+        return self.mode.isChecked()
 
     def set_display(self, display: Display) -> None:
         super().set_display(display)
@@ -178,7 +261,7 @@ class GamePage(DetailPage):
         self.console.setText(local.console)
         self.community.setVisible(local.progress.forum_topic is not None)
         abbreviation = console_abbreviation(local.game.console_id, local.console)
-        request = ArtRequest("rom", 112, game=local.game, rom=local.copy,
+        request = ArtRequest("rom", 160, game=local.game, rom=local.copy,
                              console_name=local.console, title=local.game.title,
                              fragment=local.progress.cover)
         self._load_art(self.cover, request, abbreviation)
@@ -205,27 +288,22 @@ class GamePage(DetailPage):
         unlocked = tuple(row for row in rows if row.mode(hard).unlocked is True)
         missing = tuple(row for row in rows if row.mode(hard).unlocked is False)
         known = loaded and len(unlocked) + len(missing) == len(rows)
-        has_points = loaded and all(row.points is not None for row in rows)
         total = len(rows) if loaded else None
         earned = len(unlocked) if known else None
-        earned_points = sum(row.points for row in unlocked) if known and has_points else None
-        total_points = sum(row.points for row in rows) if has_points else None
-        summary = summary_text(earned, total, earned_points, total_points)
+        for summary_mode, summary in self.summaries.items():
+            summary.setVisible(bool(rows) or not event)
+            summary.set_progress(*self._mode_counts(rows, summary_mode) if loaded else (None,) * 4)
+        self.event_progress.setVisible(event)
         if event:
-            event_summary = "Event progress unknown"
+            text = "Event progress unknown"
             if completion and completion.unlocked is not None and completion.total is not None:
-                event_summary = (f"Event progress · {completion.unlocked}/{completion.total} achievements"
-                                 f" · {completion.percentage:.1f}%")
-            summary = f"{event_summary}\n{summary}" if rows else event_summary
-        self.metrics.setText(summary)
-        self.bar.setVisible(known and bool(rows))
-        if known and rows:
-            self.bar.setValue(round(100 * len(unlocked) / len(rows)))
-            self.bar.setAccessibleName(f"{self.mode.currentText()} progress, {len(unlocked)} of {len(rows)}")
+                text = (f"Event progress · {completion.unlocked}/{completion.total} achievements"
+                        f" · {completion.percentage:.1f}%")
+            self.event_progress.setText(text)
         filter_names = ("All", "Unlocked", "Missing")
         counts = (total, earned, len(missing) if known else None)
         for index, (name, count) in enumerate(zip(filter_names, counts)):
-            self.filter.setItemText(index, f"{name} ({count})" if count is not None else name)
+            self.filter.setItemText(index, f"{name} {count}" if count is not None else name)
         selected = (rows, unlocked, missing)[self.filter.currentIndex()]
         sort_index = self.sort.currentIndex()
 
@@ -240,13 +318,15 @@ class GamePage(DetailPage):
         other_rows = tuple(row for row in selected if row.mode(hard).unlocked is not True)
         selected = arranged(unlocked_rows) + arranged(other_rows)
         self.table.setVisible(bool(selected))
-        self.empty.setVisible(not selected)
+        self.show_all.setVisible(bool(rows))
         if rows:
-            self.empty.setText("No achievements match.")
+            self.empty.set_message("No achievements match.", "No achievement of this game is in this filter.")
         elif loaded:
-            self.empty.setText("This game has no achievements.")
+            self.empty.set_message("This game has no achievements.", "")
         else:
-            self.empty.setText("Achievement list unavailable.")
+            self.empty.set_message("Achievement list unavailable.",
+                                   "It has not been downloaded for this account yet.")
+        self.empty.setVisible(not selected)
         if self._rendered and selected == self._rows and hard == self._shown_mode:
             return
         index = self.table.currentRow()
@@ -266,13 +346,18 @@ class GamePage(DetailPage):
             via_hardcore = not hard and _softcore_via_hardcore(row)
             for column, value in enumerate((row.title or "Title unavailable", row.description or "Description unavailable",
                                             str(row.points) if row.points is not None else _UNAVAILABLE,
-                                            state_text(row.mode(hard), self.mode.currentText(),
+                                            state_text(row.mode(hard), "Hardcore" if hard else "Softcore",
                                                        via_hardcore=via_hardcore))):
                 item = QTableWidgetItem(value)
-                item.setToolTip(value)
                 if column == 0:
                     item.setIcon(self.table.fallback)
+                    item.setData(UNLOCKED_ROLE, row.mode(hard).unlocked is True)
                 self.table.setItem(index, column, item)
+            cells = [self.table.item(index, column).text() for column in range(4)]
+            first = self.table.item(index, 0)
+            first.setToolTip(f"{cells[0]}\n{cells[1]}")
+            first.setData(Qt.ItemDataRole.AccessibleTextRole,
+                          f"{cells[0]}. {cells[1]}. {points_text(row.points)}. {cells[3]}.")
             if row.id == previous:
                 current = index
         self.table.clearSelection()
@@ -287,9 +372,19 @@ class GamePage(DetailPage):
             target = scroll
         bar.setValue(max(0, min(target, bar.maximum())))
         self.table.replace_badges(
-            tuple(badge_request(row.badge, 36) for row in selected),
+            tuple(badge_request(row.badge, BADGE_SIZE) for row in selected),
             tuple(row.mode(hard).unlocked is not True for row in selected),
         )
+
+    @staticmethod
+    def _mode_counts(rows: tuple[DetailAchievement, ...], hard: bool,
+                     ) -> tuple[int | None, int, int | None, int | None]:
+        unlocked = [row for row in rows if row.mode(hard).unlocked is True]
+        known = all(row.mode(hard).unlocked is not None for row in rows)
+        has_points = all(row.points is not None for row in rows)
+        return (len(unlocked) if known else None, len(rows),
+                sum(row.points for row in unlocked) if known and has_points else None,
+                sum(row.points for row in rows) if has_points else None)
 
 
 class AchievementPage(DetailPage):
@@ -298,61 +393,99 @@ class AchievementPage(DetailPage):
         super().__init__(services, shell, route.game_id, f"‹ Back to {game_title} achievements", route.achievement_id)
         self._mode_known = hardcore is not None
         self.hardcore = True if hardcore is None else hardcore
+        self.layout_main.addWidget(self.back_button, alignment=Qt.AlignmentFlag.AlignLeft)
         content = QWidget()
-        self.sections = QVBoxLayout(content)
-        self.sections.setContentsMargins(0, 0, 0, 0)
-        self.sections.setSpacing(12)
+        self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight, content)
+        self.columns.setContentsMargins(0, 0, 0, 0)
+        self.columns.setSpacing(20)
         self.layout_main.addWidget(scroll_area(content), 1)
+        main = QVBoxLayout()
+        main.setSpacing(16)
+        self.columns.addLayout(main, 1)
+
         header = Panel()
+        header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         row = QHBoxLayout(header)
+        row.setContentsMargins(18, 18, 18, 18)
+        row.setSpacing(20)
         self.badge = image_slot(96, "No badge")
         self.badge.setAccessibleName("Achievement badge")
-        row.addWidget(self.badge)
+        row.addWidget(self.badge, alignment=Qt.AlignmentFlag.AlignTop)
         metadata = QVBoxLayout()
-        self.pill = status_pill("Progress unavailable")
-        metadata.addWidget(self.pill, alignment=Qt.AlignmentFlag.AlignLeft)
+        metadata.setSpacing(8)
         self.title = plain("Achievement details", "title")
-        self.description = plain()
+        self.description = plain("", "")
         metadata.addWidget(self.title)
         metadata.addWidget(self.description)
-        self.points = plain()
-        metadata.addWidget(self.points)
+        chips = FlowLayout()
+        self.points = status_pill("Points unavailable")
+        self.pill = status_pill("Progress unavailable")
+        chips.addWidget(self.points)
+        chips.addWidget(self.pill)
+        metadata.addLayout(chips)
+        metadata.addStretch()
         row.addLayout(metadata, 1)
-        self.sections.addWidget(header)
-
-        self.account_progress = plain()
-        self.hard_state = status_pill("Hardcore · Progress unavailable")
-        self.soft_state = status_pill("Softcore · Progress unavailable")
-        chips = QHBoxLayout()
-        for chip in (self.hard_state, self.soft_state):
-            chip.setWordWrap(True)
-            chips.addWidget(chip, 1)
-        chips.addStretch()
-        progress = self._section("Account progress", self.account_progress)
-        progress.addLayout(chips)
-        progress.addWidget(plain("Progress is refreshed from RetroAchievements. TrophyTracker does not detect unlocks itself."))
-
-        self.game_info = plain()
-        details = self._section("Details", self.game_info, self.installation)
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()
+        actions.setSpacing(8)
         for button in (self.play, self.configure, self.ra):
             actions.addWidget(button)
         actions.addStretch()
-        details.addLayout(actions)
+        row.addLayout(actions)
+        main.addWidget(header)
+        main.addWidget(self.problem)
 
-        sync = self._section("Synchronization", self.fresh,
+        self.account_progress = plain("", "")
+        self.hard_state = status_pill("Hardcore · Progress unavailable")
+        self.soft_state = status_pill("Softcore · Progress unavailable")
+        progress = self._section(main, "Account progress", self.account_progress)
+        states = FlowLayout()
+        states.addWidget(self.hard_state)
+        states.addWidget(self.soft_state)
+        progress.addLayout(states)
+        progress.addWidget(plain("Progress is refreshed from RetroAchievements. "
+                                 "TrophyTracker does not detect unlocks itself."))
+        self.comments_panel = CommentsPanel(services, shell, "achievement", route.achievement_id, self.comments)
+        self._main = main
+        self._comments_at = main.count()
+        main.addWidget(self.comments_panel)
+        main.addStretch(1)
+
+        self.aside = QWidget()
+        aside = QVBoxLayout(self.aside)
+        aside.setContentsMargins(0, 0, 0, 0)
+        aside.setSpacing(16)
+        self.columns.addWidget(self.aside)
+        self.game_info = plain()
+        self._section(aside, "Information", self.game_info, self.installation, self.rom_path)
+        sync = self._section(aside, "Synchronization", self.fresh,
                              plain("Cached information remains available offline."), self.status)
         sync.addWidget(self.refresh_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.sections.addStretch()
+        aside.addStretch(1)
 
-    def _section(self, heading: str, *widgets) -> QVBoxLayout:
+    @staticmethod
+    def _section(column: QVBoxLayout, heading: str, *widgets: QWidget) -> QVBoxLayout:
         panel = Panel()
         layout = QVBoxLayout(panel)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
         layout.addWidget(plain(heading, "heading"))
         for widget in widgets:
             layout.addWidget(widget)
-        self.sections.addWidget(panel)
+        column.addWidget(panel)
         return layout
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        narrow = self.width() < 960
+        self.columns.setDirection(QBoxLayout.Direction.TopToBottom if narrow
+                                  else QBoxLayout.Direction.LeftToRight)
+        # In one column, a long list of comments comes after everything else.
+        if narrow and self.columns.indexOf(self.comments_panel) < 0:
+            self.columns.addWidget(self.comments_panel)
+        elif not narrow and self._main.indexOf(self.comments_panel) < 0:
+            self._main.insertWidget(self._comments_at, self.comments_panel)
+        self.aside.setMinimumWidth(0 if narrow else 290)
+        self.aside.setMaximumWidth(16777215 if narrow else 290)
 
     def _render(self) -> None:
         super()._render()
@@ -370,9 +503,10 @@ class AchievementPage(DetailPage):
         self.title.setText(row.title or "Achievement title unavailable")
         self.description.setText(row.description or "Description unavailable")
         self.points.setText(points_text(row.points))
+        set_tone(self.points, "gold" if row.points is not None else "")
         self.pill.setText(state_text(mode, name,
                                      via_hardcore=not self.hardcore and soft_via_hardcore))
-        set_tone(self.pill, "gold" if mode.unlocked else "")
+        set_tone(self.pill, "success" if mode.unlocked else "")
         account = self.display.account.username if self.display.account else "the displayed account"
         states = (row.hardcore.unlocked, row.softcore.unlocked)
         if True in states:
@@ -388,7 +522,7 @@ class AchievementPage(DetailPage):
             else:
                 text = "Unlocked" if state.unlocked else "Locked" if state.unlocked is False else _UNAVAILABLE
                 chip.setText(f"{mode_name} · {text} · {date_text(state.date)}")
-            set_tone(chip, "gold" if state.unlocked else "")
+            set_tone(chip, "success" if state.unlocked else "")
         details_line = ("Softcore · Unlocked with hardcore"
                         if not self.hardcore and soft_via_hardcore
                         else f"{name} · {date_text(mode.date)}")
