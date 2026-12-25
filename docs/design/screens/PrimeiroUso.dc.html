@@ -1,0 +1,36 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Primeiro uso</title><script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script></head><body><x-dc><helmet><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;family=Space+Grotesk:wght@600;700&amp;display=swap"><style>
+body{margin:0;font-family:Inter,sans-serif;color:#ECE9F5}
+.app{display:flex;width:1240px;height:780px;background:#14121C}
+.sb{width:220px;background:#0F0D16;padding:24px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px}
+.nv{display:block;padding:12px 14px;border-radius:8px;color:#A9A4BD;text-decoration:none;font-size:14px}
+.nv.on{background:#2A2540;color:#F5B83D}
+.mn{flex:1;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:18px;overflow:hidden}
+.pn{background:#1E1B2B;border-radius:12px;padding:18px;box-sizing:border-box}
+h1,h2,.big{font-family:"Space Grotesk",sans-serif;margin:0}
+h1{font-size:28px}h2{font-size:16px;margin-bottom:12px}
+.mt{color:#A9A4BD;font-size:13px}
+.big{font-size:32px;color:#F5B83D}
+.bar{height:6px;border-radius:3px;background:#2E2A44}.bar i{display:block;height:6px;border-radius:3px;background:#F5B83D}
+.btn{background:#F5B83D;color:#14121C;border:0;border-radius:8px;padding:0 20px;font-weight:600;font-size:14px;min-height:44px;font-family:inherit}
+.btn2{background:#2A2540;color:#ECE9F5}
+.row{display:flex;align-items:center;gap:14px}
+.cv{border-radius:8px;display:flex;align-items:center;justify-content:center;font-family:"Space Grotesk",sans-serif;font-weight:700;color:#14121C;flex:none}
+.chip{background:#2A2540;color:#ECE9F5;border:0;border-radius:20px;padding:0 16px;min-height:36px;font-size:13px;font-family:inherit}
+.chip.on{background:#F5B83D;color:#14121C}
+.tag{display:inline-flex;align-items:center;min-height:24px;padding:0 10px;border-radius:12px;font-size:12px;font-weight:600;background:#2A2540;color:#ECE9F5}
+.tag.warn{background:#3A2E10;color:#F5B83D}
+.tag.ok{background:#16393A;color:#3DD6C3}
+.tag.err{background:#3D1F25;color:#F08A94}
+.fld{width:100%;box-sizing:border-box;background:#14121C;border:1px solid #3A3555;border-radius:8px;color:#ECE9F5;font-size:14px;min-height:44px;padding:0 14px;font-family:inherit}
+.lb{display:block;margin:12px 0 6px;color:#A9A4BD;font-size:13px}
+.ck{display:flex;align-items:center;gap:14px;min-height:44px;font-size:14px}
+.ck input{width:20px;height:20px;accent-color:#F5B83D}
+.ln{border-top:1px solid #2E2A44}
+.st{font-family:"Space Grotesk",sans-serif;font-size:24px;color:#F5B83D}
+</style></helmet>
+<div class="app"><aside style="width:320px;background:#0F0D16;padding:40px 32px;box-sizing:border-box;display:flex;flex-direction:column"><div class="big" style="font-size:22px">TrophyTracker</div><div class="mt" style="margin:6px 0 32px;line-height:1.5">Vamos deixar tudo pronto em poucos passos.</div><div class="row" style="gap:14px;padding:10px 0"><div class="cv" style="width:32px;height:32px;border-radius:50%;background:#3DD6C3"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14121C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg></div><div><div style="font-weight:600;font-size:15px;color:#ECE9F5">Conta</div><div class="mt">RetroAchievements conectado</div></div></div><div class="row" style="gap:14px;padding:10px 0"><div class="cv" style="width:32px;height:32px;border-radius:50%;background:#3DD6C3"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14121C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"></path></svg></div><div><div style="font-weight:600;font-size:15px;color:#ECE9F5">Pastas de ROMs</div><div class="mt">2 pastas adicionadas</div></div></div><div class="row" style="gap:14px;padding:10px 0"><div class="cv" style="width:32px;height:32px;border-radius:50%;background:#F5B83D;font-size:14px">3</div><div><div style="font-weight:600;font-size:15px;color:#F5B83D">Emuladores</div><div class="mt">Escolha qual abrir em cada sistema</div></div></div><div class="row" style="gap:14px;padding:10px 0"><div class="cv" style="width:32px;height:32px;border-radius:50%;background:#2A2540;color:#ECE9F5;font-size:14px">4</div><div><div style="font-weight:600;font-size:15px;color:#A9A4BD">Pronto</div><div class="mt">Primeira sincronização</div></div></div></aside><main style="flex:1;padding:48px 56px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px;min-width:0"><div class="mt">Passo 3 de 4</div><h1>Emuladores encontrados</h1><div class="mt" style="font-size:14px;line-height:1.5;max-width:640px">Procuramos emuladores neste computador. Confirme qual abre cada sistema. Dá para mudar isso depois em Configurações.</div><div style="display:flex;flex-direction:column;gap:10px;margin-top:8px"><div class="pn row" style="gap:16px;padding:14px 18px"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:15px">RetroArch</div><div class="mt">/usr/bin/retroarch · cores snes9x, genesis_plus_gx</div></div><div style="width:230px"><div class="mt" style="font-size:12px">Usar para</div><div style="font-size:14px">Super Nintendo, Mega Drive</div></div><div class="row" style="gap:10px;width:260px;justify-content:flex-end"><span class="tag ok">Encontrado</span></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:15px">DuckStation</div><div class="mt">~/Apps/DuckStation.AppImage</div></div><div style="width:230px"><div class="mt" style="font-size:12px">Usar para</div><div style="font-size:14px">PlayStation</div></div><div class="row" style="gap:10px;width:260px;justify-content:flex-end"><span class="tag ok">Encontrado</span></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:15px">mGBA</div><div class="mt">/usr/bin/mgba-qt</div></div><div style="width:230px"><div class="mt" style="font-size:12px">Usar para</div><div style="font-size:14px">Game Boy Advance</div></div><div class="row" style="gap:10px;width:260px;justify-content:flex-end"><span class="tag ok">Encontrado</span></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:15px">PCSX2</div><div class="mt">Nenhum executável encontrado</div></div><div style="width:230px"><div class="mt" style="font-size:12px">Usar para</div><div style="font-size:14px">PlayStation 2</div></div><div class="row" style="gap:10px;width:260px;justify-content:flex-end"><button class="btn btn2" style="min-height:40px">Procurar manualmente</button><span class="tag warn">Não encontrado</span></div></div></div><div class="row" style="margin-top:auto;gap:10px"><button class="btn btn2">Voltar</button><button class="btn">Continuar</button><button class="chip" style="min-height:44px;background:transparent;text-decoration:underline">Pular este passo</button></div></main>
+</div></x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1240,"height":780}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script></body></html>

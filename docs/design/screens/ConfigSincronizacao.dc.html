@@ -1,0 +1,44 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Configurações · Sincronização</title><script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script></head><body><x-dc><helmet><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;family=Space+Grotesk:wght@600;700&amp;display=swap"><style>
+body{margin:0;font-family:Inter,sans-serif;color:#ECE9F5}
+.app{display:flex;width:1240px;height:780px;background:#14121C}
+.sb{width:220px;background:#0F0D16;padding:24px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px}
+.nv{display:block;padding:12px 14px;border-radius:8px;color:#A9A4BD;text-decoration:none;font-size:14px}
+.nv.on{background:#2A2540;color:#F5B83D}
+.mn{flex:1;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:18px;overflow:hidden}
+.pn{background:#1E1B2B;border-radius:12px;padding:18px;box-sizing:border-box}
+h1,h2,.big{font-family:"Space Grotesk",sans-serif;margin:0}
+h1{font-size:28px}h2{font-size:16px;margin-bottom:12px}
+.mt{color:#A9A4BD;font-size:13px}
+.big{font-size:32px;color:#F5B83D}
+.bar{height:6px;border-radius:3px;background:#2E2A44}.bar i{display:block;height:6px;border-radius:3px;background:#F5B83D}
+.btn{background:#F5B83D;color:#14121C;border:0;border-radius:8px;padding:0 20px;font-weight:600;font-size:14px;min-height:44px;font-family:inherit}
+.btn2{background:#2A2540;color:#ECE9F5}
+.row{display:flex;align-items:center;gap:14px}
+.cv{border-radius:8px;display:flex;align-items:center;justify-content:center;font-family:"Space Grotesk",sans-serif;font-weight:700;color:#14121C;flex:none}
+.chip{background:#2A2540;color:#ECE9F5;border:0;border-radius:20px;padding:0 16px;min-height:36px;font-size:13px;font-family:inherit}
+.chip.on{background:#F5B83D;color:#14121C}
+.tab{display:flex;align-items:center;min-height:44px;padding:0 20px;color:#A9A4BD;text-decoration:none;font-size:14px;border-bottom:3px solid transparent}
+.tab.on{color:#F5B83D;border-bottom-color:#F5B83D;font-weight:600}
+.fld{width:100%;box-sizing:border-box;background:#14121C;border:1px solid #3A3555;border-radius:8px;color:#ECE9F5;font-size:14px;min-height:44px;padding:0 14px;font-family:inherit}
+.lb{display:block;margin:12px 0 6px;color:#A9A4BD;font-size:13px}
+.ck{display:flex;align-items:center;gap:14px;min-height:44px;font-size:14px}
+.ck input{width:20px;height:20px;accent-color:#F5B83D}
+.ln{border-top:1px solid #2E2A44}
+.st{font-family:"Space Grotesk",sans-serif;font-size:24px;color:#F5B83D}
+</style></helmet>
+<div class="app"><nav class="sb" aria-label="Principal"><div class="big" style="font-size:20px;margin-bottom:14px">TrophyTracker</div><button class="chip" style="width:100%;min-height:44px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><span>Buscar</span><span class="mt" style="font-size:12px">Ctrl+K</span></button>
+<a class="nv" href="#">Painel</a>
+<a class="nv" href="#">Biblioteca</a>
+<a class="nv" href="#">Conquistas</a>
+<a class="nv" href="#">Lista de desejos</a>
+<a class="nv" href="#">Sessões</a>
+<a class="nv" href="#">Estatísticas</a>
+<a class="nv" href="#">Sistemas</a>
+<a class="nv on" href="#">Configurações</a>
+<div class="row" style="margin-top:auto;gap:10px"><div class="cv" role="img" aria-label="Avatar do RetroAchievements" style="width:40px;height:40px;border-radius:50%;background:#3DD6C3;border:2px solid #F5B83D;box-sizing:border-box">U</div><div><div style="font-size:14px;font-weight:600">Usuário</div><div class="mt">RetroAchievements</div></div></div></nav>
+<main class="mn" style="gap:16px;padding-top:24px"><div class="row"><div><h1>Configurações</h1><div class="mt">Dados de exemplo</div></div><div class="row" style="margin-left:auto;gap:10px"><button class="btn">Sincronizar agora</button></div></div><nav aria-label="Abas de configurações" class="row" style="gap:4px;border-bottom:1px solid #2E2A44"><a class="tab" href="#">Sistemas</a><a class="tab" href="#">Contas</a><a class="tab on" href="#" aria-current="page">Sincronização</a><a class="tab" href="#">Backup</a></nav><div class="row" style="align-items:flex-start;gap:16px"><div style="flex:1;display:flex;flex-direction:column;gap:16px"><section class="pn"><h2>Estado</h2><div class="row" style="gap:28px"><div><div class="mt">Última sincronização</div><div class="st">há 2 min</div></div><div><div class="mt">Próxima</div><div class="st">em 3 min</div></div><div><div class="mt">Atualizadas</div><div class="st">12</div></div></div><div class="row" style="margin-top:16px"><button class="btn">Sincronizar agora</button><span class="mt">Perfil, progresso e comentários</span></div></section><section class="pn"><h2>Biblioteca</h2><label class="ck"><input type="checkbox" checked="">Reindexar as pastas ao abrir o app</label><label class="ck"><input type="checkbox" checked="">Observar mudanças nas pastas de ROMs</label><label class="ck"><input type="checkbox" checked="">Identificar as ROMs pelo hash do arquivo</label></section></div><section class="pn" style="flex:1"><h2>Automação</h2><label class="lb" for="int">Sincronizar a cada</label><select class="fld" id="int"><option>1 min</option><option selected="">5 min</option><option>15 min</option><option>30 min</option><option>Somente manual</option></select><div class="ln" style="margin-top:14px"><label class="ck"><input type="checkbox" checked="">Sincronizar ao fechar um jogo</label><label class="ck"><input type="checkbox">Avisar quando eu desbloquear uma conquista</label><label class="ck"><input type="checkbox" checked="">Guardar dados para uso offline</label><label class="ck"><input type="checkbox">Sincronizar só com Wi-Fi</label></div></section></div></main>
+</div></x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1240,"height":780}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script></body></html>
