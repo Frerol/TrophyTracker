@@ -7,7 +7,9 @@ from threading import Thread
 from typing import Any, TypeVar
 
 from ..diagnostics import redactor
-from ..errors import AuthenticationError, Cancelled, RateLimitError, RequestError, TrackerError
+from ..errors import (
+    AuthenticationError, Cancelled, DatabaseDamageError, RateLimitError, RequestError, TrackerError,
+)
 from ..jobs import Cancellation
 from .ports import Display
 
@@ -23,7 +25,7 @@ def _consume(inbox: SimpleQueue, results: SimpleQueue) -> None:
             result = work(token)
         except TrackerError as error:
             error_type = type(error) if type(error) in (
-                AuthenticationError, Cancelled, RateLimitError, RequestError
+                AuthenticationError, Cancelled, DatabaseDamageError, RateLimitError, RequestError
             ) else TrackerError
             results.put((number, None, error_type(redactor.redact(str(error)))))
         except BaseException:

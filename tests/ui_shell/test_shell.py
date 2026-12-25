@@ -134,7 +134,7 @@ class ShellTests(unittest.TestCase):
         """PLAN-SAFE-2 and PLAN-SAFE-3 describe the safety copy and cover exclusion."""
         from PySide6.QtWidgets import QFileDialog
 
-        backup = self.foundation.paths.backups / "backup.db"
+        backup = self.foundation.maintenance.backup(self.foundation.paths.backups / "backup.db")
         transfer = SimpleNamespace(backup=lambda: backup)
         settings = self.settings
         covers = "Covers you chose are not included"
@@ -151,10 +151,30 @@ class ShellTests(unittest.TestCase):
             patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes) as question,
         ):
             settings._restore_backup()
+            self.poll(lambda: bool(selections))
         message = question.call_args.args[2]
         self.assertIn("A safety copy of the current database is made automatically", message)
         self.assertIn(covers, message)
         self.assertEqual(selections, [backup])
+
+    def test_settings_rejects_invalid_backup_before_confirmation(self):
+        """PLAN-SAFE-5 validates the selected backup before showing confirmation."""
+        from PySide6.QtWidgets import QFileDialog
+
+        invalid = self.root / "invalid.db"
+        invalid.write_bytes(b"invalid")
+        selections = []
+        self.settings.set_restore_handler(selections.append)
+        with (
+            patch.object(QFileDialog, "getOpenFileName", return_value=(str(invalid), "")),
+            patch.object(QMessageBox, "question") as confirm,
+            patch.object(QMessageBox, "warning") as warning,
+        ):
+            self.settings._restore_backup()
+            self.poll(lambda: warning.called)
+        self.assertIn("corrupt or unreadable", warning.call_args.args[2])
+        confirm.assert_not_called()
+        self.assertEqual(selections, [])
 
     def test_navigation_and_details_preserve_page_state(self):
         """GUI-SHELL-1–7, GUI-ACCESS-1–2."""
@@ -682,7 +702,7 @@ class ShellTests(unittest.TestCase):
         self.addCleanup(self.app.setQuitOnLastWindowClosed, False)
         problem = "Restore stopped because a verified safety copy could not be saved."
 
-        def prepare(app_paths):
+        def prepare(app_paths, *, preserve_backup=None):
             events.append(("prepare", get_ident()))
             foundation = open_foundation(app_paths, vault=vault)
             services = Services(foundation, None, self.services.sync, None, self.services.launch, None)
@@ -694,9 +714,9 @@ class ShellTests(unittest.TestCase):
                 raise StorageError(problem)
             return safety_copy
 
-        def notice(window, title, message):
+        def notice(window, title, message, icon):
             self.assertTrue(window.isVisible())
-            events.append(("notice", get_ident(), window.services.foundation.jobs, title, message))
+            events.append(("notice", get_ident(), window.services.foundation.jobs, icon, message))
 
         def pages(services, shell):
             events.append(("pages", get_ident(), services.foundation.jobs))
@@ -717,14 +737,12 @@ class ShellTests(unittest.TestCase):
             patch.object(application, "apply_theme"),
             patch.object(application, "_pages", side_effect=pages),
             patch("trophytracker.transfer.restore_offline", side_effect=restore),
-            patch.object(QMessageBox, "information", side_effect=notice) as information,
-            patch.object(QMessageBox, "warning", side_effect=notice) as warning,
+            patch.object(application, "_message", side_effect=notice) as message,
         ):
             for safety_copy_failed in (False, True):
                 with self.subTest(safety_copy_failed=safety_copy_failed):
                     events.clear()
-                    information.reset_mock()
-                    warning.reset_mock()
+                    message.reset_mock()
                     self.assertEqual(application.run([]), 0)
                     self.assertEqual([event[0] for event in events],
                                      ["prepare", "pages", "restore", "prepare", "pages", "notice"])
@@ -734,13 +752,12 @@ class ShellTests(unittest.TestCase):
                     self.assertIsNot(events[1][2], events[4][2])
                     self.assertIs(events[4][2], events[5][2])
                     self.assertFalse((self.root / ".trophytracker.lock").exists())
+                    message.assert_called_once()
                     if safety_copy_failed:
-                        warning.assert_called_once()
-                        information.assert_not_called()
+                        self.assertEqual(events[5][3], QMessageBox.Icon.Warning)
                         self.assertIn(problem, events[5][4])
                     else:
-                        information.assert_called_once()
-                        warning.assert_not_called()
+                        self.assertEqual(events[5][3], QMessageBox.Icon.Information)
                         self.assertEqual(Path(events[5][4].splitlines()[1]), safety_copy)
 
     def test_startup_keeps_old_storage_byte_identical(self):
@@ -809,8 +826,8 @@ class ShellTests(unittest.TestCase):
                         patch.object(application, "KeyringVault", return_value=vault),
                         patch("trophytracker.foundation.KeyringVault", return_value=vault),
                         patch.object(application, "_icon", return_value=QIcon()),
-                        patch.object(QMessageBox, "critical",
-                                     side_effect=lambda *args: self.fail(args[-1])),
+                        patch.object(application, "_message",
+                                     side_effect=lambda parent, title, text, *args: self.fail(text)),
                         patch.object(application, "apply_theme"),
                         patch.object(application, "_pages", side_effect=pages),
                         patch.object(logger, "handlers", []),

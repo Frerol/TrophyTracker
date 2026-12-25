@@ -3,8 +3,8 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 
-from .database import Database, automatic_backup, verify_snapshot, write_snapshot
-from .errors import StorageError
+from .database import Database, automatic_backup, is_database_damage, verify_snapshot, write_snapshot
+from .errors import DatabaseDamageError, StorageError
 
 
 class DatabaseMaintenance:
@@ -20,7 +20,9 @@ class DatabaseMaintenance:
                 if destination is None:
                     return automatic_backup(connection, source.parent / "backups")
                 return write_snapshot(connection, destination)
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as error:
+            if is_database_damage(error):
+                raise DatabaseDamageError("The current database is damaged.") from None
             raise StorageError("Could not open the database for backup.") from None
 
     def scrub_export_snapshot(self, path: Path) -> None:
