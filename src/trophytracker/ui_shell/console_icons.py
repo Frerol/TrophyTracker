@@ -10,9 +10,25 @@ from .console_labels import console_abbreviation
 
 _FILES = {
     1: "mega-drive.svg",
+    2: "nintendo-64.svg",
     3: "super-nintendo.svg",
+    4: "game-boy.svg",
     5: "game-boy-advance.svg",
+    7: "nes.svg",
+    8: "pc-engine.svg",
     12: "playstation.svg",
+    16: "gamecube.svg",
+    18: "nintendo-ds.svg",
+    19: "wii.svg",
+    20: "wii-u.svg",
+    21: "playstation-2.svg",
+    29: "msx.svg",
+    30: "commodore-64.svg",
+    39: "sega-saturn.svg",
+    40: "dreamcast.svg",
+    59: "zx-spectrum.svg",
+    62: "nintendo-3ds.svg",
+    82: "playstation-3.svg",
 }
 _renderers: dict[int, QSvgRenderer] = {}
 

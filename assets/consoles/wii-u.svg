@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="wiiu-title wiiu-desc">
+  <title id="wiiu-title">Wii U</title>
+  <desc id="wiiu-desc">黒いWii U本体と画面付きのGamePad。丸みのある本体、前面のディスク口とボタン、GamePadの液晶、2つのスティック、十字キーと4ボタン。</desc>
+  <defs>
+<linearGradient id="wiiu-top" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#45525f"/><stop offset="0.50" stop-color="#273b4a"/><stop offset="1.00" stop-color="#192e40"/></linearGradient>
+<linearGradient id="wiiu-front" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#294251"/><stop offset="1.00" stop-color="#102e43"/></linearGradient>
+<linearGradient id="wiiu-side" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.00" stop-color="#22394b"/><stop offset="1.00" stop-color="#0c253b"/></linearGradient>
+<linearGradient id="wiiu-base" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#142d40"/><stop offset="1.00" stop-color="#091f35"/></linearGradient>
+<linearGradient id="wiiu-pad" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#445461"/><stop offset="0.50" stop-color="#273d4d"/><stop offset="1.00" stop-color="#152d40"/></linearGradient>
+<linearGradient id="wiiu-screen" x1="0%" y1="0%" x2="55%" y2="100%"><stop offset="0.00" stop-color="#75adbd"/><stop offset="0.50" stop-color="#3b728e"/><stop offset="1.00" stop-color="#244b6a"/></linearGradient>
+<filter id="wiiu-shadow" x="-22%" y="-22%" width="144%" height="156%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#101827" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <g filter="url(#wiiu-shadow)" stroke-linejoin="round" stroke-linecap="round">
+<path d="M 45.55,93.27 Q 42.40,96.56 48.70,98.52 L 177.40,138.56 Q 183.70,140.52 186.85,137.23 L 186.85,159.23 Q 183.70,162.52 177.40,160.56 L 48.70,120.52 Q 42.40,118.56 45.55,115.27 Z" fill="url(#wiiu-front)" />
+<path d="M 177.40,138.56 Q 183.70,140.52 186.85,137.23 L 229.60,92.58 Q 232.75,89.29 226.45,87.33 L 226.45,109.33 Q 232.75,111.29 229.60,114.58 L 186.85,159.23 Q 183.70,162.52 177.40,160.56 Z" fill="url(#wiiu-side)" />
+<g transform="matrix(.9 .28 .45 -.47 19 121)">
+<rect x="0" y="52" width="157" height="109" rx="7" fill="url(#wiiu-top)" />
+<path d="M 6 156 L 149 156" fill="none" stroke="#8a9aab" stroke-width="0.55" />
+<text transform="translate(19 141) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="3.5" fill="#b4c2cc" >Nintendo</text>
+<text transform="translate(123 63) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="6.7" fill="#c2d3dd" >Wii</text>
+<rect x="137" y="61" width="6" height="5.5" rx="1" fill="#49b4cc" />
+</g>
+<g transform="matrix(.9 .28 0 1 42.400000000000006 96.56)">
+<rect x="9" y="7" width="112" height="1.8" rx="0.8" fill="#051b32" />
+<path d="M 10 6.5 L 120 6.5" fill="none" stroke="#657d90" stroke-width="0.5" />
+<circle cx="135" cy="7" r="2.2" fill="#769cb2" />
+<circle cx="135" cy="7" r="1.4" fill="#213c50" />
+<circle cx="145" cy="7" r="2.2" fill="#51a5d2" />
+<circle cx="145" cy="7" r="1.4" fill="#213c50" />
+</g>
+<g transform="matrix(.9 .28 0 1 30 116)">
+<path d="M 14 1 Q 2 1 0 14 L 0 53 Q 1 68 16 68 H 174 Q 189 68 190 53 L 190 14 Q 188 1 176 1 Z" fill="#0a2034" transform="translate(3 4)"/>
+<path d="M 14 1 Q 2 1 0 14 L 0 53 Q 1 68 16 68 H 174 Q 189 68 190 53 L 190 14 Q 188 1 176 1 Z" fill="url(#wiiu-pad)" stroke="#6c8194" stroke-width=".6"/>
+<rect x="40" y="6" width="111" height="49" rx="3" fill="#0b2235" stroke="#778d9d" stroke-width=".65"/>
+<rect x="45" y="10" width="101" height="41" rx="1" fill="url(#wiiu-screen)" />
+<path d="M 46 50 L 103.58 50 L 71.26 11 H 46 Z" fill="#bdd8df" opacity=".14"/>
+<path d="M 47 50 L 144 50" fill="none" stroke="#8eaeb9" stroke-width="0.5" opacity=".55"/>
+<circle cx="95" cy="3.8" r="1" fill="#111d2b" stroke="#94a9b8" stroke-width=".35"/>
+<circle cx="20" cy="13" r="7.6" fill="#0e283c" stroke="#7c929e" stroke-width=".6"/>
+<circle cx="20" cy="13" r="5.7" fill="#6f8593" />
+<circle cx="20" cy="13" r="4.5" fill="#384f61" />
+<circle cx="171" cy="13" r="7.6" fill="#0e283c" stroke="#7c929e" stroke-width=".6"/>
+<circle cx="171" cy="13" r="5.7" fill="#6f8593" />
+<circle cx="171" cy="13" r="4.5" fill="#384f61" />
+<path d="M 17.28 30 H 22.72 V 35.28 H 28 V 40.72 H 22.72 V 46 H 17.28 V 40.72 H 12 V 35.28 H 17.28 Z" fill="#657b8c" stroke="#121e2a" stroke-width=".6"/>
+<circle cx="20" cy="38" r="1.6" fill="#182734" />
+<path d="M 17.98 45 L 22.02 45" fill="none" stroke="#84919b" stroke-width="0.5" />
+<circle cx="170" cy="27" r="3.4" fill="#9aabb1" />
+<circle cx="170" cy="27" r="2.8" fill="#415b6f" />
+<text x="170" y="28" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#c4d2d9" text-anchor="middle">X</text>
+<circle cx="159" cy="37" r="3.4" fill="#9aabb1" />
+<circle cx="159" cy="37" r="2.8" fill="#415b6f" />
+<text x="159" y="38" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#c4d2d9" text-anchor="middle">Y</text>
+<circle cx="181" cy="37" r="3.4" fill="#9aabb1" />
+<circle cx="181" cy="37" r="2.8" fill="#415b6f" />
+<text x="181" y="38" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#c4d2d9" text-anchor="middle">A</text>
+<circle cx="170" cy="47" r="3.4" fill="#9aabb1" />
+<circle cx="170" cy="47" r="2.8" fill="#415b6f" />
+<text x="170" y="48" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#c4d2d9" text-anchor="middle">B</text>
+<circle cx="95" cy="61" r="3.1" fill="#285e85" stroke="#8eb2c7" stroke-width=".5"/>
+<path d="M 93.5 61 L 95 59.5 L 96.5 61 V 62.7 H 93.5 Z" fill="none" stroke="#c1e0eb" stroke-width=".5"/>
+<text x="122" y="62" font-family="Arial, Helvetica, sans-serif" font-size="4.2" fill="#bdd2de" >Wii</text>
+<rect x="130" y="58.8" width="3.6" height="3.5" rx="0.6" fill="#49b4cc" />
+<circle cx="149" cy="60" r="1.7" fill="#627c90" />
+<circle cx="165" cy="60" r="1.7" fill="#627c90" />
+</g>
+</g>
+</svg>

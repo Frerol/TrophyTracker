@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="n3ds-title n3ds-desc">
+  <title id="n3ds-title">ニンテンドー3DS</title>
+  <desc id="n3ds-desc">アクアブルーの初代3DS。開いた上下の画面、黒い上画面の縁、左のスライドパッドと十字キー、右の4ボタン、3Dスライダー。</desc>
+  <defs>
+<linearGradient id="n3ds-top" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#76d9e0"/><stop offset="0.50" stop-color="#37afc2"/><stop offset="1.00" stop-color="#158296"/></linearGradient>
+<linearGradient id="n3ds-front" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#2899ab"/><stop offset="1.00" stop-color="#106f84"/></linearGradient>
+<linearGradient id="n3ds-side" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.00" stop-color="#1c8198"/><stop offset="1.00" stop-color="#0a536d"/></linearGradient>
+<linearGradient id="n3ds-base" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#106a83"/><stop offset="1.00" stop-color="#07435e"/></linearGradient>
+<linearGradient id="n3ds-lid" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#253640"/><stop offset="0.50" stop-color="#0c1d2b"/><stop offset="1.00" stop-color="#152b37"/></linearGradient>
+<linearGradient id="n3ds-screen" x1="0%" y1="0%" x2="55%" y2="100%"><stop offset="0.00" stop-color="#6a9bab"/><stop offset="0.50" stop-color="#355b73"/><stop offset="1.00" stop-color="#203e58"/></linearGradient>
+<filter id="n3ds-shadow" x="-22%" y="-22%" width="144%" height="156%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#101827" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <g filter="url(#n3ds-shadow)" stroke-linejoin="round" stroke-linecap="round">
+<path d="M 20.65,169.89 Q 17.95,172.71 23.35,174.39 L 176.35,221.99 Q 181.75,223.67 184.45,220.85 L 184.45,223.85 Q 181.75,226.67 176.35,224.99 L 23.35,177.39 Q 17.95,175.71 20.65,172.89 Z" fill="url(#n3ds-base)" />
+<path d="M 176.35,221.99 Q 181.75,223.67 184.45,220.85 L 219.10,184.66 Q 221.80,181.84 216.40,180.16 L 216.40,183.16 Q 221.80,184.84 219.10,187.66 L 184.45,223.85 Q 181.75,226.67 176.35,224.99 Z" fill="url(#n3ds-side)" />
+<path d="M 15.70,161.18 Q 13.00,164.00 18.40,165.68 L 178.60,215.52 Q 184.00,217.20 186.70,214.38 L 186.70,223.38 Q 184.00,226.20 178.60,224.52 L 18.40,174.68 Q 13.00,173.00 15.70,170.18 Z" fill="url(#n3ds-front)" />
+<path d="M 178.60,215.52 Q 184.00,217.20 186.70,214.38 L 224.05,175.37 Q 226.75,172.55 221.35,170.87 L 221.35,179.87 Q 226.75,181.55 224.05,184.37 L 186.70,223.38 Q 184.00,226.20 178.60,224.52 Z" fill="url(#n3ds-side)" />
+<g transform="matrix(.9 .28 .45 -.47 13 164)">
+<rect x="0" y="0" width="190" height="95" rx="6" fill="url(#n3ds-top)" />
+</g>
+<g transform="matrix(.9 .28 0 1 13.0 164.0)">
+<rect x="48" y="4" width="84" height="5" rx="1" fill="#243e50" />
+<rect x="50" y="5" width="80" height="2.4" rx="0.6" fill="#122c40" />
+<circle cx="24" cy="7" r="1.5" fill="#25414f" />
+<rect x="170" y="3.5" width="3" height="1.8" rx="0.7" fill="#82d37a" />
+<rect x="175" y="3.5" width="3" height="1.8" rx="0.7" fill="#a7dfe3" />
+</g>
+<g transform="matrix(.9 .28 .45 -.47 13 163.6)">
+<rect x="44" y="13" width="102" height="68" rx="2" fill="#223c4d" />
+<rect x="49" y="17" width="92" height="60" rx="1" fill="url(#n3ds-screen)" />
+<path d="M 50 76 L 102.36 76 L 72.92 18 H 50 Z" fill="#bdd8df" opacity=".14"/>
+<path d="M 51 76 L 139 76" fill="none" stroke="#8eaeb9" stroke-width="0.5" opacity=".55"/>
+<circle cx="23" cy="71" r="8.8" fill="#18738c" />
+<circle cx="23" cy="71" r="7.3" fill="#d1d9d7" stroke="#f0f4e8" stroke-width=".6"/>
+<circle cx="23" cy="71" r="5.9" fill="#b6c3c0" />
+<path d="M 20.28 34 H 25.72 V 39.28 H 31 V 44.72 H 25.72 V 50 H 20.28 V 44.72 H 15 V 39.28 H 20.28 Z" fill="#43a0b2" stroke="#121e2a" stroke-width=".6"/>
+<circle cx="23" cy="42" r="1.6" fill="#182734" />
+<path d="M 20.98 49 L 25.02 49" fill="none" stroke="#84919b" stroke-width="0.5" />
+<rect x="59" y="3.6" width="16" height="5.3" rx="1" fill="#52baca" stroke="#168799" stroke-width=".5"/>
+<text transform="translate(67 5) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#cfedf0" text-anchor="middle">SELECT</text>
+<rect x="87" y="3.6" width="16" height="5.3" rx="1" fill="#52baca" stroke="#168799" stroke-width=".5"/>
+<text transform="translate(95 5) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#cfedf0" text-anchor="middle">HOME</text>
+<rect x="114" y="3.6" width="16" height="5.3" rx="1" fill="#52baca" stroke="#168799" stroke-width=".5"/>
+<text transform="translate(122 5) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.1" fill="#cfedf0" text-anchor="middle">START</text>
+<circle cx="166" cy="65" r="4.2" fill="#1f7992" />
+<circle cx="166" cy="65" r="3.3" fill="#44a9bc" stroke="#bad1d6" stroke-width=".4"/>
+<text transform="translate(166 63.9) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#d1eff1" text-anchor="middle">X</text>
+<circle cx="155" cy="54" r="4.2" fill="#1f7992" />
+<circle cx="155" cy="54" r="3.3" fill="#44a9bc" stroke="#bad1d6" stroke-width=".4"/>
+<text transform="translate(155 52.9) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#d1eff1" text-anchor="middle">Y</text>
+<circle cx="177" cy="54" r="4.2" fill="#1f7992" />
+<circle cx="177" cy="54" r="3.3" fill="#44a9bc" stroke="#bad1d6" stroke-width=".4"/>
+<text transform="translate(177 52.9) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#d1eff1" text-anchor="middle">A</text>
+<circle cx="166" cy="43" r="4.2" fill="#1f7992" />
+<circle cx="166" cy="43" r="3.3" fill="#44a9bc" stroke="#bad1d6" stroke-width=".4"/>
+<text transform="translate(166 41.9) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#d1eff1" text-anchor="middle">B</text>
+<rect x="6" y="86" width="178" height="7" rx="3" fill="url(#n3ds-top)" stroke="#789ba5" stroke-width=".65"/>
+<path d="M 12 90 L 176 90" fill="none" stroke="#a6e3e8" stroke-width="0.7" />
+</g>
+<polygon points="69.92,28.31 226.53,77.03 228.33,75.15 71.72,26.43" fill="#177287" />
+<polygon points="226.53,77.03 217.30,168.66 219.10,166.78 228.33,75.15" fill="#177287" />
+<g transform="matrix(.9 .28 -0.1125 1.1175 69.925 28.305000000000007)">
+<rect x="0" y="0" width="174" height="82" rx="4" fill="url(#n3ds-lid)" stroke="#8f9caa" stroke-width=".6"/>
+<rect x="28" y="8" width="118" height="67" rx="1.4" fill="#101d27" stroke="#627782" stroke-width=".5"/>
+<rect x="32" y="12" width="110" height="59" rx="1" fill="url(#n3ds-screen)" />
+<path d="M 33 70 L 95.8 70 L 60.6 13 H 33 Z" fill="#bdd8df" opacity=".14"/>
+<path d="M 34 70 L 140 70" fill="none" stroke="#8eaeb9" stroke-width="0.5" opacity=".55"/>
+<circle cx="87" cy="4.5" r="1.8" fill="#4d6272" />
+<circle cx="87" cy="4.5" r="1" fill="#132a38" />
+<rect x="162" y="10" width="2" height="16" rx="0.8" fill="#132d3c" />
+<rect x="161" y="12" width="4" height="3.5" rx="1" fill="#94c8c1" />
+<text x="160" y="31" font-family="Arial, Helvetica, sans-serif" font-size="2.6" fill="#99c8b7" text-anchor="middle">3D</text>
+<circle cx="13" cy="39" r="0.72" fill="#5a7984" />
+<circle cx="13" cy="43" r="0.72" fill="#5a7984" />
+<circle cx="13" cy="47" r="0.72" fill="#5a7984" />
+<circle cx="156" cy="39" r="0.72" fill="#5a7984" />
+<circle cx="156" cy="43" r="0.72" fill="#5a7984" />
+<circle cx="156" cy="47" r="0.72" fill="#5a7984" />
+<path d="M 8 2 L 165 2" fill="none" stroke="#5c7b89" stroke-width="0.5" />
+</g>
+</g>
+</svg>
