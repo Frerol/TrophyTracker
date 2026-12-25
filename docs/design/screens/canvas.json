@@ -1,0 +1,143 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1240,
+      "h": 780,
+      "title": "Painel"
+    },
+    {
+      "file": "Biblioteca.dc.html",
+      "x": 1320,
+      "y": 0,
+      "w": 1240,
+      "h": 780,
+      "title": "Biblioteca"
+    },
+    {
+      "file": "Jogo.dc.html",
+      "x": 2640,
+      "y": 0,
+      "w": 1240,
+      "h": 780,
+      "title": "Detalhe do jogo"
+    },
+    {
+      "file": "Conquista.dc.html",
+      "x": 3960,
+      "y": 0,
+      "w": 1240,
+      "h": 780,
+      "title": "Detalhe da conquista"
+    },
+    {
+      "file": "Sistemas.dc.html",
+      "x": 6600,
+      "y": 0,
+      "w": 1240,
+      "h": 780,
+      "title": "Sistemas"
+    },
+    {
+      "file": "Configuracoes.dc.html",
+      "x": 5280,
+      "y": 0,
+      "w": 1240,
+      "h": 780,
+      "title": "Configurações · Sistemas"
+    },
+    {
+      "file": "ConfigContas.dc.html",
+      "x": 5280,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Configurações · Contas"
+    },
+    {
+      "file": "ConfigSincronizacao.dc.html",
+      "x": 6600,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Configurações · Sincronização"
+    },
+    {
+      "file": "ConfigBackup.dc.html",
+      "x": 7920,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Configurações · Backup"
+    },
+    {
+      "file": "Backlog.dc.html",
+      "x": 0,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Lista de desejos"
+    },
+    {
+      "file": "Sessoes.dc.html",
+      "x": 1320,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Sessões"
+    },
+    {
+      "file": "Estatisticas.dc.html",
+      "x": 2640,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Estatísticas"
+    },
+    {
+      "file": "Busca.dc.html",
+      "x": 3960,
+      "y": 900,
+      "w": 1240,
+      "h": 780,
+      "title": "Busca global"
+    },
+    {
+      "file": "PrimeiroUso.dc.html",
+      "x": 0,
+      "y": 1800,
+      "w": 1240,
+      "h": 780,
+      "title": "Primeiro uso"
+    },
+    {
+      "file": "DialogoSistema.dc.html",
+      "x": 1320,
+      "y": 1800,
+      "w": 1240,
+      "h": 780,
+      "title": "Diálogo · Adicionar sistema"
+    },
+    {
+      "file": "DialogoPasta.dc.html",
+      "x": 2640,
+      "y": 1800,
+      "w": 1240,
+      "h": 780,
+      "title": "Diálogo · Adicionar pasta"
+    },
+    {
+      "file": "Estados.dc.html",
+      "x": 3960,
+      "y": 1800,
+      "w": 1240,
+      "h": 780,
+      "title": "Estados de erro e vazio"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

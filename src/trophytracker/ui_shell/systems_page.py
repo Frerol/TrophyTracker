@@ -2,17 +2,20 @@
 from pathlib import Path
 
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QMenu, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtGui import QResizeEvent
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from ..domain import EmulatorConfig, RomFolder
 from ..errors import BusyError, Cancelled, TrackerError
 from ..jobs import Cancellation, JobHandle, JobSnapshot, JobState
+from ..library.formats import SINGLE
 from ..sync import SyncSummary
 from ..launch.cores import core_display_name
 from ..launch.discovery import emulator_display_name
 from ..systems import read_systems, SystemConfiguration, SystemsSnapshot
-from .components import Button, Panel, label
-from .path_text import display_path, path_label
+from .components import Button, ElidedLabel, Message, Panel, divider, label, wrapped
+from .console_icons import console_tile
+from .path_text import display_path
 from .ports import Display, Services, ShellPort
 from .system_editor import SystemEditor
 from .theme import CARD_GAP
@@ -34,17 +37,16 @@ class SystemsPage(QWidget):
         self._fetch: JobHandle[SyncSummary] | None = None
         self._fetch_display: Display | None = None
         self._pending_lists: dict[int, None] = {}
+        self._folder_ids: tuple[int, ...] = ()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(CARD_GAP)
-        heading = QHBoxLayout()
-        heading.addWidget(label("Systems", "heading"), 1)
-        self.add = Button("+ Add system", variant="primary")
-        self.add.setAccessibleName("Add system")
+        self.add = Button("Add system", self, variant="primary")
         self.add.clicked.connect(lambda: self.open_editor())
-        heading.addWidget(self.add)
-        layout.addLayout(heading)
+        self.scan_all = Button("Scan all folders", self)
+        self.scan_all.setEnabled(False)
+        self.scan_all.clicked.connect(lambda: self._shell.scan_rom_folders(self._folder_ids, self._display))
         self._feedback = QWidget()
         feedback = QHBoxLayout(self._feedback)
         feedback.setContentsMargins(0, 0, 0, 0)
@@ -56,7 +58,9 @@ class SystemsPage(QWidget):
         feedback.addWidget(self.scan)
         self._feedback.hide()
         layout.addWidget(self._feedback)
-        catalog_feedback = QHBoxLayout()
+        self._catalog_feedback = QWidget()
+        catalog_feedback = QHBoxLayout(self._catalog_feedback)
+        catalog_feedback.setContentsMargins(0, 0, 0, 0)
         self.catalog_status = label("")
         self.catalog_status.setWordWrap(True)
         catalog_feedback.addWidget(self.catalog_status, 1)
@@ -64,9 +68,11 @@ class SystemsPage(QWidget):
         self.cancel_fetch.clicked.connect(self._cancel_catalog)
         self.cancel_fetch.hide()
         catalog_feedback.addWidget(self.cancel_fetch)
-        layout.addLayout(catalog_feedback)
-        self._rows = QVBoxLayout()
-        self._rows.setSpacing(12)
+        layout.addWidget(self._catalog_feedback)
+        self._catalog_feedback.hide()
+        self._rows = QGridLayout()
+        self._rows.setSpacing(CARD_GAP)
+        self._columns = 2
         layout.addLayout(self._rows)
         layout.addStretch()
 
@@ -78,7 +84,9 @@ class SystemsPage(QWidget):
         self._scan_folders = ()
         self._pending_lists.clear()
         self._feedback.hide()
-        self.catalog_status.clear()
+        self._set_catalog_status("")
+        self._folder_ids = ()
+        self.scan_all.setEnabled(False)
         self.cancel_fetch.hide()
         self._clear_rows()
         if self._editor is not None:
@@ -129,24 +137,43 @@ class SystemsPage(QWidget):
             widget.hide()
             widget.deleteLater()
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        columns = 2 if event.size().width() >= 700 else 1
+        if columns != self._columns:
+            self._columns = columns
+            cards = [self._rows.takeAt(0).widget() for _ in range(self._rows.count())]
+            self._layout_cards(cards)
+
+    def _layout_cards(self, cards: list[QWidget]) -> None:
+        self._rows.setColumnStretch(0, 1)
+        self._rows.setColumnStretch(1, self._columns - 1)
+        index = 0
+        for card in cards:
+            row, column = divmod(index, self._columns)
+            full = bool(card.property("wideCard"))
+            self._rows.addWidget(card, row + (1 if full and column else 0),
+                                 0 if full else column, 1, self._columns if full else 1)
+            index += self._columns if full else 1
+
     def _render(self, snapshot: SystemsSnapshot, home: Path | None, cores: dict[int, str]) -> None:
         self._clear_rows()
+        self._folder_ids = tuple(folder.id for system in snapshot.systems.values()
+                                 for folder in system.folders) + tuple(folder.id for folder in snapshot.unassigned)
+        self.scan_all.setEnabled(bool(self._folder_ids))
+        cards = []
         if not snapshot.systems:
-            empty = Panel()
-            layout = QVBoxLayout(empty)
-            layout.setContentsMargins(16, 14, 16, 14)
-            layout.addWidget(label("No systems configured", "heading"))
-            hint = label("Choose Add system to set up an emulator or a ROM folder.")
-            hint.setWordWrap(True)
-            layout.addWidget(hint)
-            self._rows.addWidget(empty)
+            empty = Message("No systems configured", "Choose Add system to set up an emulator or a ROM folder.",
+                            icon="+", tone="gold")
+            empty.setProperty("wideCard", True)
+            cards.append(empty)
 
         for console_id in sorted(snapshot.systems, key=lambda item: item != self._highlighted):
-            system = snapshot.systems[console_id]
-            self._rows.addWidget(self._card(system, home, cores.get(console_id), snapshot.counts))
+            cards.append(self._card(snapshot.systems[console_id], home, cores.get(console_id), snapshot.counts))
 
         if snapshot.unassigned:
             panel = Panel()
+            panel.setProperty("wideCard", True)
             layout = QVBoxLayout(panel)
             layout.setContentsMargins(16, 12, 16, 12)
             heading = QHBoxLayout()
@@ -157,7 +184,9 @@ class SystemsPage(QWidget):
             layout.addLayout(heading)
             for folder in snapshot.unassigned:
                 layout.addWidget(self._folder_line(folder, home, snapshot.counts))
-            self._rows.addWidget(panel)
+            cards.append(panel)
+
+        self._layout_cards(cards)
 
     def _card(self, system: SystemConfiguration, home: Path | None, core: str | None,
               counts: dict[Path, int]) -> Panel:
@@ -168,61 +197,68 @@ class SystemsPage(QWidget):
             card.setProperty("highlighted", True)
             card.setAccessibleDescription("Last saved system")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 10, 16, 12)
-        layout.setSpacing(4)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
         heading = QHBoxLayout()
-        name = label(console.name, "heading")
-        name.setWordWrap(True)
-        heading.addWidget(name, 1)
-        edit = Button("Edit", compact=True)
+        heading.setSpacing(12)
+        heading.addWidget(console_tile(console.id, console.name), alignment=Qt.AlignmentFlag.AlignTop)
+        identity = QVBoxLayout()
+        identity.setSpacing(2)
+        identity.addStretch()
+        identity.addWidget(wrapped(console.name, "heading"))
+        identity.addWidget(self._emulator_line(system.emulator, core) if system.emulator
+                           else label("No emulator configured"))
+        extensions = tuple(f".{suffix}" for suffix, console_id in SINGLE.items()
+                           if console.id == console_id and suffix != "zip")
+        if extensions:
+            identity.addWidget(wrapped("Extensions: " + " ".join(sorted(extensions)[:3])))
+        identity.addStretch()
+        heading.addLayout(identity, 1)
+        edit = Button("Edit", variant="pill")
         edit.setAccessibleName(f"Edit {console.name}")
         edit.clicked.connect(lambda: self.open_editor(console.id))
-        heading.addWidget(edit)
-        more = Button("…", compact=True)
+        heading.addWidget(edit, alignment=Qt.AlignmentFlag.AlignVCenter)
+        more = Button("…", variant="pill")
         more.setAccessibleName(f"More actions for {console.name}")
         more.setToolTip("More actions")
         more.setProperty("overflow", True)
-        heading.addWidget(more)
+        heading.addWidget(more, alignment=Qt.AlignmentFlag.AlignVCenter)
         menu = QMenu(more)
-        menu.setAccessibleName(f"Removal actions for {console.name}")
+        menu.setAccessibleName(f"System actions for {console.name}")
         if system.has_game_list and self._display.account is not None:
             menu.addAction("Refresh Game List", lambda: self._fetch_catalog(console.id, if_stale=False))
         if system.emulator:
             menu.addAction("Remove emulator", lambda: self._remove(system))
-        for folder in system.folders:
-            action = menu.addAction(f"Remove {display_path(folder.path, home)}")
-            action.setToolTip(str(folder.path))
-            action.triggered.connect(lambda _, item=folder: self._remove(system, item))
-        menu.setToolTipsVisible(True)
         more.setMenu(menu)
+        more.setVisible(bool(menu.actions()))
         layout.addLayout(heading)
 
-        if system.emulator:
-            layout.addWidget(self._emulator_line(system.emulator, core))
+        layout.addWidget(label("ROM folders"))
+        for folder in system.folders:
+            layout.addWidget(self._folder_line(folder, home, counts, system))
+        if self._display.account:
+            if not system.folders:
+                layout.addWidget(label("No ROM folder configured"))
+            actions = QHBoxLayout()
+            add_folder = Button("+ Add folder", variant="pill")
+            add_folder.setAccessibleName(f"Add ROM folder for {console.name}")
+            add_folder.clicked.connect(lambda: self.open_editor(console.id, choose_folder=True))
+            actions.addWidget(add_folder)
+            if not system.has_game_list:
+                fetch = Button("Fetch Game List", variant="pill")
+                fetch.setToolTip("The game list for this console has not been fetched.")
+                fetch.clicked.connect(lambda: self._fetch_catalog(console.id, if_stale=False))
+                actions.addWidget(fetch)
+            actions.addStretch()
+            layout.addLayout(actions)
         else:
-            layout.addLayout(self._missing("No emulator yet", "Choose emulator", system))
-
-        if system.folders:
-            for folder in system.folders:
-                layout.addWidget(self._folder_line(folder, home, counts))
-        elif self._display.account:
-            layout.addLayout(self._missing("No ROM folder yet", "Choose folder", system,
-                                           choose_folder=True))
-        else:
-            layout.addWidget(label("Choose a displayed account to configure ROM folders."))
-        if not system.has_game_list:
-            row = QHBoxLayout()
-            row.addWidget(label("Game list not fetched"), 1)
-            fetch = Button("Fetch Game List", compact=True)
-            fetch.setEnabled(self._display.account is not None)
-            fetch.clicked.connect(lambda: self._fetch_catalog(console.id, if_stale=False))
-            row.addWidget(fetch)
-            layout.addLayout(row)
+            layout.addWidget(wrapped("Choose a displayed account to configure ROM folders."))
+        layout.addStretch()
         return card
 
     @staticmethod
     def _emulator_line(config: EmulatorConfig, core: str | None) -> QWidget:
-        description = emulator_display_name(config.executable, config.flatpak_id)
+        description = "Emulator: " + emulator_display_name(config.executable, config.flatpak_id)
         if core:
             description += f" · {core}"
         if config.flatpak_id:
@@ -238,20 +274,37 @@ class SystemsPage(QWidget):
         line.setAccessibleDescription("\n".join(paths))
         return line
 
-    @staticmethod
-    def _folder_line(folder: RomFolder, home: Path | None, counts: dict[Path, int]) -> QWidget:
+    def _folder_line(self, folder: RomFolder, home: Path | None, counts: dict[Path, int],
+                     system: SystemConfiguration | None = None) -> QWidget:
+        row = QWidget()
+        layout = QVBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+        layout.addWidget(divider())
+        line = QHBoxLayout()
+        details = QVBoxLayout()
+        details.setSpacing(2)
+        path = ElidedLabel(display_path(folder.path, home), "strong", middle=True)
+        path.setToolTip(str(folder.path))
+        path.setAccessibleName(str(folder.path))
+        details.addWidget(path)
         count = counts.get(folder.path)
-        suffix = f" · {count} ROM{'s' if count != 1 else ''}" if count is not None else ""
-        return path_label(folder.path, home, suffix)
-
-    def _missing(self, message: str, action: str, system: SystemConfiguration, *,
-                 choose_folder: bool = False) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.addWidget(label(message), 1)
-        button = Button(action, compact=True)
-        button.setAccessibleName(f"{action} for {system.console.name}")
-        button.clicked.connect(lambda: self.open_editor(system.console.id, choose_folder=choose_folder))
-        row.addWidget(button)
+        if count == 0:
+            details.addWidget(label("No ROMs indexed yet", "amber"))
+        elif count is not None:
+            details.addWidget(label(f"{count:,} indexed ROM{'s' if count != 1 else ''}"))
+        line.addLayout(details, 1)
+        scan = Button("Scan", variant="pill")
+        scan.setAccessibleName(f"Scan ROM folder {folder.path}")
+        scan.clicked.connect(lambda: self._shell.scan_rom_folders((folder.id,), self._display))
+        line.addWidget(scan)
+        if system is not None:
+            remove = Button("Remove", variant="pill")
+            remove.setAccessibleName(f"Remove ROM folder {folder.path}")
+            remove.setToolTip("Remove this folder from the system. Files stay on disk.")
+            remove.clicked.connect(lambda: self._remove(system, folder))
+            line.addWidget(remove)
+        layout.addLayout(line)
         return row
 
     def open_editor(self, console_id: int | None = None, *, choose_folder: bool = False) -> None:
@@ -287,6 +340,10 @@ class SystemsPage(QWidget):
         if self._display.account is not None:
             self._fetch_catalog(console_id, if_stale=True)
 
+    def _set_catalog_status(self, text: str) -> None:
+        self.catalog_status.setText(text)
+        self._catalog_feedback.setVisible(bool(text))
+
     def _fetch_catalog(self, console_id: int, *, if_stale: bool) -> None:
         self._start_catalog_fetch((console_id,), if_stale=if_stale)
 
@@ -297,13 +354,13 @@ class SystemsPage(QWidget):
         sync = self._services.sync
 
         def complete(result: SyncSummary) -> None:
-            self.catalog_status.setText("Game list and ROM hashes fetched." if result.consoles else "")
+            self._set_catalog_status("Game list and ROM hashes fetched." if result.consoles else "")
             if result.consoles:
                 self._shell.notify_changes(frozenset({"catalog", "roms"}))
 
         def failed(error: TrackerError) -> None:
             if not isinstance(error, Cancelled):
-                self.catalog_status.setText(str(error))
+                self._set_catalog_status(str(error))
                 self._shell.notify_changes(frozenset({"catalog", "roms"}))
 
         try:
@@ -313,15 +370,15 @@ class SystemsPage(QWidget):
         except BusyError as error:
             if if_stale:
                 self._pending_lists.update(dict.fromkeys(console_ids))
-                self.catalog_status.setText(f"The game list will be checked after {error.running} finishes.")
+                self._set_catalog_status(f"The game list will be checked after {error.running} finishes.")
             else:
-                self.catalog_status.setText(str(error))
+                self._set_catalog_status(str(error))
         except TrackerError as error:
             if not isinstance(error, Cancelled):
-                self.catalog_status.setText(str(error))
+                self._set_catalog_status(str(error))
         else:
             self._fetch_display = display
-            self.catalog_status.setText("Checking the system game list…")
+            self._set_catalog_status("Checking the system game list…")
             self.cancel_fetch.show()
 
     def _cancel_catalog(self) -> None:
@@ -342,13 +399,13 @@ class SystemsPage(QWidget):
         visible = self._fetch_display is not None and self._fetch_display.matches(self._display)
         if snapshot.state is JobState.RUNNING:
             if visible and snapshot.progress:
-                self.catalog_status.setText(snapshot.progress.detail or snapshot.progress.phase)
+                self._set_catalog_status(snapshot.progress.detail or snapshot.progress.phase)
             return
         self._fetch = None
         self._fetch_display = None
         self.cancel_fetch.hide()
         if visible and snapshot.state is JobState.CANCELLED:
-            self.catalog_status.setText("Game list fetch cancelled. Saved results are available.")
+            self._set_catalog_status("Game list fetch cancelled. Saved results are available.")
             self._shell.notify_changes(frozenset({"catalog", "roms"}))
 
     def _start_scan(self) -> None:

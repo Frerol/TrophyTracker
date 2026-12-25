@@ -16,7 +16,8 @@ from ..jobs import Cancellation
 from ..ui_shell.components import Button, label
 from ..ui_shell.ports import Display, GameRoute, Page, Services, ShellPort
 from ..ui_shell.theme import COLORS, PAGE_MARGINS
-from .widgets import counted, pixmap, wrapped
+from .widgets import counted, pixmap
+from ..ui_shell.components import wrapped
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,7 +290,7 @@ class AwardsPage(Page):
             date = f"Starts {weekly.starts_at:%Y-%m-%d} UTC" if weekly.starts_at else None
             self._weekly.setText(" · ".join(filter(None, (weekly.achievement, game, date))))
         if loaded and not data.events:
-            self._empty[2].setText("Sync Profile, Systems and Events from the catalog to load events.")
+            self._empty[2].setText("Use Sync Catalog and Profile in Settings to load events.")
         position = self._all_events.verticalScrollBar().value()
         self._all_events.clear()
         for entry in sorted(data.events, key=lambda row: (row.game.title.casefold(), row.game.id)):

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><title>Dreamcast</title>
+<ellipse cx="32" cy="53" rx="27" ry="4" fill="#172033" opacity=".13"/>
+<path d="M9 19h46l6 24q1 7-6 8H9q-7-1-6-8z" fill="#B2B7C2"/>
+<path d="M10 12h44q3 0 4 4l3 21q1 7-6 8H9q-7-1-6-8l3-21q1-4 4-4" fill="#E7E9E5" stroke="#B0B6BF" stroke-width="1"/>
+<ellipse cx="32" cy="26" rx="17" ry="12" fill="#F4F4ED" stroke="#BEC2C7" stroke-width="1.1"/>
+<path d="M36 25q-1-5-6-3-4 2-1 6 3 3 7 0 4-4 0-7" fill="none" stroke="#E9854E" stroke-width="1.6" stroke-linecap="round"/>
+<circle cx="11" cy="36" r="3.4" fill="#CDD1D2"/>
+<circle cx="53" cy="36" r="3.4" fill="#CDD1D2"/>
+<g fill="#515E71"><rect x="9" y="45" width="9" height="4" rx="1.5"/><rect x="21" y="45" width="9" height="4" rx="1.5"/><rect x="34" y="45" width="9" height="4" rx="1.5"/><rect x="46" y="45" width="9" height="4" rx="1.5"/></g>
+<path d="M27 40h10" stroke="#C5CACC" stroke-width="1"/>
+</svg>

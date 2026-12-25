@@ -2,9 +2,9 @@
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QScrollArea,
+    QComboBox, QDialog, QHBoxLayout, QMessageBox, QScrollArea,
     QVBoxLayout, QWidget,
 )
 
@@ -13,15 +13,16 @@ from ..errors import Cancelled, TrackerError
 from ..jobs import Cancellation
 from ..roms import normalize_path
 from ..systems import read_systems, save_system, SystemsSnapshot
-from .components import Button, Panel, label
+from .components import Button, EditorDialog, ElidedLabel, field_label, label, wrapped
 from .emulator_settings import EmulatorFields
+from .folder_editor import FolderEditor
 from .path_text import display_path, path_label
 from .ports import Services, ShellPort
 
 SavedSystem = Callable[[int, str, tuple[int, ...]], None]
 
 
-class SystemEditor(QDialog):
+class SystemEditor(EditorDialog):
     def __init__(self, services: Services, shell: ShellPort, parent: QWidget,
                  on_saved: SavedSystem, *, console_id: int | None = None,
                  choose_folder: bool = False) -> None:
@@ -40,47 +41,53 @@ class SystemEditor(QDialog):
         self._save_token: Cancellation | None = None
         self._saving = False
         self._closed = False
+        self._fitted = False
+        self._folder_editor: FolderEditor | None = None
 
         title = "Edit system" if console_id is not None else "Add system"
         self.setWindowTitle(title)
         self.setAccessibleName(title)
-        self.resize(740, min(700, parent.window().height() - 46,
-                             parent.screen().availableGeometry().height() - 48))
+        self._maximum_height = min(690, parent.window().height() - 46,
+                                   parent.screen().availableGeometry().height() - 48)
+        self.resize(560, self._maximum_height)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
-        layout.addWidget(label(title, "title"))
+        layout.setContentsMargins(24, 22, 24, 24)
+        layout.setSpacing(8)
+        layout.addWidget(label(title, "dialogTitle"))
+        layout.addWidget(wrapped("Choose a console and configure its emulator, ROM folders, or both."))
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setAccessibleName("System configuration")
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         layout.addWidget(scroll, 1)
+        self._scroll = scroll
+        scroll.viewport().setProperty("role", "editorPage")
         self.fields = QWidget()
+        self.fields.setProperty("role", "editorPage")
         scroll.setWidget(self.fields)
         form = QVBoxLayout(self.fields)
         form.setContentsMargins(0, 0, 4, 0)
-        form.setSpacing(12)
-        console_row = QHBoxLayout()
-        console_label = QLabel("&Console")
-        console_row.addWidget(console_label)
+        form.setSpacing(7)
         self.console = QComboBox()
         self.console.setAccessibleName("Console")
         self.console.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.console.setMinimumContentsLength(16)
         self.console.setMaxVisibleItems(12)
-        console_label.setBuddy(self.console)
-        console_row.addWidget(self.console, 1)
-        form.addLayout(console_row)
+        form.addWidget(field_label("Console", self.console, "C"))
+        form.addWidget(self.console)
 
         self.emulator = EmulatorFields(services, shell, self._display, self.console)
         self.emulator.source_changed.connect(self._suggest_folder)
         form.addWidget(self.emulator)
 
-        self.folder_panel = Panel()
+        self.folder_panel = QWidget()
         folders = QVBoxLayout(self.folder_panel)
+        folders.setContentsMargins(0, 0, 0, 0)
         folder_heading = QHBoxLayout()
         folder_heading.addWidget(label("ROM folders", "heading"), 1)
-        self.add_folder = Button("Choose folder", compact=True)
+        self.add_folder = Button("Add folder", variant="pill")
         self.add_folder.setAccessibleName("Choose a ROM folder")
         self.add_folder.clicked.connect(lambda: self._browse_folder())
         folder_heading.addWidget(self.add_folder)
@@ -88,8 +95,7 @@ class SystemEditor(QDialog):
         account = self._display.account
         account_note = (f"Folders for {account.username}." if account else
                         "Choose a displayed account to configure ROM folders.")
-        note = label(account_note)
-        note.setWordWrap(True)
+        note = ElidedLabel(account_note, "secondary") if account else wrapped(account_note)
         folders.addWidget(note)
         self.folder_rows = QVBoxLayout()
         folders.addLayout(self.folder_rows)
@@ -133,6 +139,8 @@ class SystemEditor(QDialog):
 
     def _close_requests(self, _result: int) -> None:
         self._closed = True
+        if self._folder_editor is not None:
+            self._folder_editor.reject()
         for token in (self._load_token, self._save_token, self._suggestion_token):
             if token is not None:
                 token.cancel()
@@ -174,6 +182,20 @@ class SystemEditor(QDialog):
 
         self._load_token = self._shell.submit(work, loaded, self._failed, display=self._display)
 
+    def _fit_height(self) -> None:
+        """Open at the height of the content, then only grow when a console needs more."""
+        if self._closed:
+            return
+        self.layout().activate()
+        self.fields.layout().activate()
+        chrome = self.height() - self._scroll.height()
+        form = self.fields.layout()
+        needed = max(form.sizeHint().height(), form.totalHeightForWidth(self._scroll.viewport().width()))
+        wanted = chrome + needed + 8
+        least = self.height() if self._fitted else self.minimumSizeHint().height()
+        self._fitted = True
+        self.resize(self.width(), min(self._maximum_height, max(least, wanted)))
+
     def _show_status(self, message: str) -> None:
         self.status.setText(message)
         self.status.setVisible(bool(message))
@@ -191,6 +213,7 @@ class SystemEditor(QDialog):
         self._show_status("")
         self._show_folders()
         self._suggest_folder()
+        QTimer.singleShot(0, self, self._fit_height)
 
     def _show_folders(self) -> None:
         while self.folder_rows.count():
@@ -225,9 +248,19 @@ class SystemEditor(QDialog):
         self.suggestion.setVisible(self._suggested is not None and self._suggested not in self._paths)
 
     def _browse_folder(self, old: Path | None = None) -> None:
-        selected = QFileDialog.getExistingDirectory(self, "Choose ROM folder", str(old or ""))
-        if selected and self._current():
-            self._stage_folder(Path(selected), old)
+        if not self._current() or self._folder_editor is not None:
+            return
+        editor = FolderEditor(self, self.console.currentText(), self._home, old)
+        self._folder_editor = editor
+
+        def finished(result: int) -> None:
+            self._folder_editor = None
+            if result == QDialog.DialogCode.Accepted and editor.selected_path is not None and self._current():
+                self._stage_folder(editor.selected_path, old)
+            editor.deleteLater()
+
+        editor.finished.connect(finished)
+        editor.open()
 
     def _stage_folder(self, path: Path, old: Path | None = None) -> None:
         path = normalize_path(path)

@@ -37,11 +37,18 @@ class FolderDialogTests(LibraryGuiCase):
         self.poll(lambda: dialog.console.findData(16) >= 0)
         return dialog
 
+    def add_folder(self, dialog) -> None:
+        dialog.add_button.click()
+        editor = dialog._folder_editor
+        self.assertIsNotNone(editor)
+        editor.browse.click()
+        editor.save.click()
+
     def test_folders_dialog_layout_add_update_remove(self) -> None:
         """PLAN-SYS-4, GUI-LIB-2, GUI-DLG-1, GUI-DLG-2, GUI-DLG-4, LIB-02."""
         dialog = self.open_dialog()
         self.assertEqual(dialog.windowTitle(), "ROM folders")
-        self.assertEqual((dialog.width(), dialog.height()), (640, 420))
+        self.assertEqual((dialog.width(), dialog.height()), (590, 440))
         self.assertEqual(dialog.console.maxVisibleItems(), 10)
         self.assertEqual(dialog.console.itemText(dialog.console.findData(16)), "GameCube")
         self.assertEqual(dialog.console.currentData(), None)
@@ -63,7 +70,7 @@ class FolderDialogTests(LibraryGuiCase):
         dialog.console.setCurrentIndex(dialog.console.findData(5))
         with patch.object(QFileDialog, "getExistingDirectory",
                           return_value=str(self.folder_dir)):
-            dialog.add_button.click()
+            self.add_folder(dialog)
         self.poll(lambda: len(self.foundation.roms.folders(self.alice.id)) == 1)
         folder = self.foundation.roms.folders(self.alice.id)[0]
         self.assertEqual(folder.console_id, 5)
@@ -82,7 +89,7 @@ class FolderDialogTests(LibraryGuiCase):
         dialog.console.setCurrentIndex(dialog.console.findData(3))
         with (patch.object(QFileDialog, "getExistingDirectory", return_value=str(self.folder_dir)),
               patch.object(QMessageBox, "warning") as warning):
-            dialog.add_button.click()
+            self.add_folder(dialog)
             self.poll(lambda: warning.called)
             self.assertIn("already configured for Game Boy Advance", warning.call_args.args[2])
         self.assertEqual(self.foundation.roms.folders(self.alice.id), (folder,))
@@ -111,8 +118,10 @@ class FolderDialogTests(LibraryGuiCase):
         self.poll(lambda: self.window.display().account is not None
                   and self.window.display().account.id == self.bob.id)
         with patch.object(QFileDialog, "getExistingDirectory",
-                          return_value=str(self.folder_dir)):
+                          return_value=str(self.folder_dir)) as picker:
             dialog.add_button.click()
+            picker.assert_not_called()
+            self.assertIsNone(dialog._folder_editor)
         self.poll(lambda: self.window._dispatcher.idle)
         self.assertEqual(self.foundation.roms.folders(self.alice.id), ())
         self.assertEqual(self.foundation.roms.folders(self.bob.id), ())
@@ -123,7 +132,7 @@ class FolderDialogTests(LibraryGuiCase):
         dialog.console.setCurrentIndex(dialog.console.findData(5))
         with patch.object(QFileDialog, "getExistingDirectory",
                           return_value=str(self.folder_dir)):
-            dialog.add_button.click()
+            self.add_folder(dialog)
         self.poll(lambda: dialog.folder_list.count() == 1)
         calls = []
         display = self.window.display()
@@ -168,7 +177,7 @@ class FolderDialogTests(LibraryGuiCase):
         dialog.console.setCurrentIndex(dialog.console.findData(5))
         with patch.object(QFileDialog, "getExistingDirectory",
                           return_value=str(self.folder_dir)):
-            dialog.add_button.click()
+            self.add_folder(dialog)
         self.poll(lambda: dialog.folder_list.count() == 1)
         folder = self.foundation.roms.folders(self.alice.id)[0]
         dialog.folder_list.setCurrentRow(0)
@@ -189,7 +198,7 @@ class FolderDialogTests(LibraryGuiCase):
         dialog.console.setCurrentIndex(dialog.console.findData(5))
         with patch.object(QFileDialog, "getExistingDirectory",
                           return_value=str(self.folder_dir)):
-            dialog.add_button.click()
+            self.add_folder(dialog)
         self.poll(lambda: dialog.folder_list.count() == 1)
         dialog.folder_list.setCurrentRow(0)
         self.poll(lambda: dialog.scan_folder_button.isEnabled())

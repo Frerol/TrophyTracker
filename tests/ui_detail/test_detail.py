@@ -518,11 +518,11 @@ class DetailWindowTests(DetailFixture):
         shell.open_game.assert_called_once_with(GameRoute(GAME))
 
     def test_continue_playing_row_and_button_route_in_app(self) -> None:
-        """PLAN-GAME-1."""
+        """PLAN-GAME-1 and PLAN-LOOK-3: the redesigned Home still opens game detail."""
         from trophytracker.ui_catalog import create_explorer
         from trophytracker.ui_home import create_home
         from trophytracker.ui_home.home import _HomeData
-        from trophytracker.ui_shell.components import Button
+        from trophytracker.ui_shell.components import TitleLink
         shell = Mock()
         shell.display.return_value = self.window.display()
         self.rom()
@@ -530,11 +530,14 @@ class DetailWindowTests(DetailFixture):
         self.addCleanup(self.dispose, page)
         entries = self.app.roms.entries(self.alice)
         row = page._continue_row(entries[0], _HomeData(None, entries, {3: "Super Nintendo"},
-                                                      frozenset(), 0, 0, 0))
+                                                      frozenset(), 0, 0, 0, ()))
         self.addCleanup(self.dispose, row)
         row.show()
         QTest.mouseClick(row, Qt.MouseButton.LeftButton)
         shell.open_game.assert_called_once_with(GameRoute(GAME))
         shell.open_game.reset_mock()
-        next(button for button in row.findChildren(Button) if button.text() == "Achievements").click()
+        details = next(button for button in row.findChildren(TitleLink)
+                       if button.accessibleName() == f"View achievements for {entries[0].title}")
+        self.assertEqual(details.focusPolicy(), Qt.FocusPolicy.StrongFocus)
+        QTest.keyClick(details, Qt.Key.Key_Space)
         shell.open_game.assert_called_once_with(GameRoute(GAME))

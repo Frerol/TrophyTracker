@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="pce-title pce-desc">
+  <title id="pce-title">PCエンジン</title>
+  <desc id="pce-desc">白い初代PCエンジン。赤いPC Engineのロゴ、前から差し込むHuCard用の窪み、緑の電源スライダー、前面の丸いコントローラー端子。</desc>
+  <defs>
+<linearGradient id="pce-top" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#fffdf5"/><stop offset="0.50" stop-color="#f2eee3"/><stop offset="1.00" stop-color="#e4e2d8"/></linearGradient>
+<linearGradient id="pce-front" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#e5e1d6"/><stop offset="1.00" stop-color="#c7c8c0"/></linearGradient>
+<linearGradient id="pce-side" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.00" stop-color="#d5d7cf"/><stop offset="1.00" stop-color="#adb6b0"/></linearGradient>
+<linearGradient id="pce-base" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#aeb9b0"/><stop offset="1.00" stop-color="#8e9d95"/></linearGradient>
+<linearGradient id="pce-bay" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#e4e0d3"/><stop offset="1.00" stop-color="#c4c9bf"/></linearGradient>
+<linearGradient id="pce-finger" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#aab3a7"/><stop offset="1.00" stop-color="#e1e3d8"/></linearGradient>
+<filter id="pce-shadow" x="-22%" y="-22%" width="144%" height="156%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#101827" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <g filter="url(#pce-shadow)" stroke-linejoin="round" stroke-linecap="round">
+<path d="M 34.10,163.42 Q 30.95,166.71 37.25,168.67 L 148.85,203.39 Q 155.15,205.35 158.30,202.06 L 158.30,205.06 Q 155.15,208.35 148.85,206.39 L 37.25,171.67 Q 30.95,169.71 34.10,166.42 Z" fill="url(#pce-base)" />
+<path d="M 148.85,203.39 Q 155.15,205.35 158.30,202.06 L 214.10,143.78 Q 217.25,140.49 210.95,138.53 L 210.95,141.53 Q 217.25,143.49 214.10,146.78 L 158.30,205.06 Q 155.15,208.35 148.85,206.39 Z" fill="url(#pce-side)" />
+<path d="M 29.15,141.71 Q 26.00,145.00 32.30,146.96 L 151.10,183.92 Q 157.40,185.88 160.55,182.59 L 160.55,204.59 Q 157.40,207.88 151.10,205.92 L 32.30,168.96 Q 26.00,167.00 29.15,163.71 Z" fill="url(#pce-front)" />
+<path d="M 151.10,183.92 Q 157.40,185.88 160.55,182.59 L 219.05,121.49 Q 222.20,118.20 215.90,116.24 L 215.90,138.24 Q 222.20,140.20 219.05,143.49 L 160.55,204.59 Q 157.40,207.88 151.10,205.92 Z" fill="url(#pce-side)" />
+<g transform="matrix(.9 .28 .45 -.47 26 145)">
+<rect x="0" y="0" width="146" height="144" rx="7" fill="url(#pce-top)" />
+</g>
+<g transform="matrix(.9 .28 0 1 26.0 145.0)">
+<rect x="10" y="4" width="24" height="8" rx="2" fill="#737f75" />
+<rect x="12" y="5" width="12" height="6" rx="1" fill="#218965" />
+<rect x="13" y="6" width="5" height="4.5" rx="0.8" fill="#61b48a" />
+<circle cx="126" cy="12" r="5.3" fill="#889d90" />
+<circle cx="126" cy="12" r="3.9" fill="#314e46" />
+<circle cx="126" cy="12" r="2.9" fill="#1a332f" />
+<circle cx="124.5" cy="11" r="0.43" fill="#c0c7aa" />
+<circle cx="127.5" cy="11" r="0.43" fill="#c0c7aa" />
+<circle cx="124.5" cy="13" r="0.43" fill="#c0c7aa" />
+<circle cx="127.5" cy="13" r="0.43" fill="#c0c7aa" />
+<circle cx="126" cy="14" r="0.43" fill="#c0c7aa" />
+<rect x="44" y="0" width="58" height="5" rx="0.5" fill="#c5cbbf" />
+</g>
+<g transform="matrix(.9 .28 .45 -.47 26 144.7)">
+<path d="M 5 103 L 20 103" fill="none" stroke="#b8c3b6" stroke-width="0.7" />
+<path d="M 20 103 L 20 75" fill="none" stroke="#b8c3b6" stroke-width="0.7" />
+<path d="M 125 75 L 125 103" fill="none" stroke="#b8c3b6" stroke-width="0.7" />
+<path d="M 125 103 L 141 103" fill="none" stroke="#b8c3b6" stroke-width="0.7" />
+<rect x="5" y="25" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 5.5 27.3 L 32 27.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="113" y="25" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 113.5 27.3 L 140 27.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="5" y="31" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 5.5 33.3 L 32 33.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="113" y="31" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 113.5 33.3 L 140 33.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="5" y="37" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 5.5 39.3 L 32 39.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="113" y="37" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 113.5 39.3 L 140 39.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="5" y="43" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 5.5 45.3 L 32 45.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="113" y="43" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 113.5 45.3 L 140 45.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="5" y="49" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 5.5 51.3 L 32 51.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<rect x="113" y="49" width="28" height="2.2" rx="1" fill="#889b8b" />
+<path d="M 113.5 51.3 L 140 51.3" fill="none" stroke="#fffff4" stroke-width="0.65" />
+<text transform="translate(12 129) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="5" fill="#abb7aa" font-weight="bold" font-style="italic">NEC</text>
+<g transform="translate(22 79) rotate(90)">
+<text transform="translate(0 0) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.6" fill="#a4b1a2" text-anchor="middle">AC ADAPTER</text>
+</g>
+<g transform="translate(131 79) rotate(90)">
+<text transform="translate(0 0) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.6" fill="#a4b1a2" text-anchor="middle">AV SWITCH</text>
+</g>
+<text transform="translate(19 14) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.5" fill="#9bab9b" text-anchor="middle">POWER</text>
+<text transform="translate(126 18) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="2.7" fill="#9bab9b" text-anchor="middle">PAD</text>
+<text transform="translate(118 58) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="4.6" fill="#a4b09f" font-weight="bold">HE</text>
+<rect x="42" y="0" width="62" height="69" rx="2" fill="#a9b5a8" />
+<rect x="44" y="0" width="58" height="66" rx="1.6" fill="url(#pce-bay)" />
+<rect x="44" y="62" width="58" height="6" rx="1" fill="#84978a" />
+<rect x="45" y="62.5" width="56" height="3.3" rx="0.6" fill="#142d28" />
+<path d="M 46 67.5 L 101 67.5" fill="none" stroke="#fffff5" stroke-width="0.8" />
+<path d="M 47 28 L 47 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 47.75 28 L 47.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 53 40 L 53 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 53.75 40 L 53.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 59 40 L 59 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 59.75 40 L 59.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 65 40 L 65 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 65.75 40 L 65.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 81 40 L 81 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 81.75 40 L 81.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 87 40 L 87 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 87.75 40 L 87.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 93 40 L 93 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 93.75 40 L 93.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 99 28 L 99 60" fill="none" stroke="#a7b5a6" stroke-width="0.7" />
+<path d="M 99.75 28 L 99.75 60" fill="none" stroke="#f7f7e9" stroke-width="0.5" />
+<path d="M 61 0 V 17 Q 61 33 73 33 Q 85 33 85 17 V 0 Z" fill="url(#pce-finger)" />
+<path d="M 69 50 V 58 L 73 62 L 77 58 M 73 62 V 50" fill="none" stroke="#b1bcae" stroke-width="1"/>
+<ellipse cx="74" cy="92" rx="24" ry="9.5" fill="none" stroke="#b3423b" stroke-width="1.1" transform="rotate(8 74 92)"/>
+<text transform="translate(70 96) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#c0473e" font-weight="bold" font-style="italic" text-anchor="middle" letter-spacing="-1">PC</text>
+<text transform="translate(74 84) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="11.5" fill="#c0473e" font-weight="bold" font-style="italic" text-anchor="middle" letter-spacing="-.7">Engine</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,46 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Jogo</title><script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script></head><body><x-dc><helmet><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&amp;family=Space+Grotesk:wght@600;700&amp;display=swap"><style>
+body{margin:0;font-family:Inter,sans-serif;color:#ECE9F5}
+.app{display:flex;width:1240px;height:780px;background:#14121C}
+.sb{width:220px;background:#0F0D16;padding:24px 16px;box-sizing:border-box;display:flex;flex-direction:column;gap:6px}
+.nv{display:block;padding:12px 14px;border-radius:8px;color:#A9A4BD;text-decoration:none;font-size:14px}
+.nv.on{background:#2A2540;color:#F5B83D}
+.mn{flex:1;padding:28px 32px;box-sizing:border-box;display:flex;flex-direction:column;gap:18px;overflow:hidden}
+.pn{background:#1E1B2B;border-radius:12px;padding:18px;box-sizing:border-box}
+h1,h2,.big{font-family:"Space Grotesk",sans-serif;margin:0}
+h1{font-size:28px}h2{font-size:16px;margin-bottom:12px}
+.mt{color:#A9A4BD;font-size:13px}
+.big{font-size:32px;color:#F5B83D}
+.bar{height:6px;border-radius:3px;background:#2E2A44}.bar i{display:block;height:6px;border-radius:3px;background:#F5B83D}
+.btn{background:#F5B83D;color:#14121C;border:0;border-radius:8px;padding:0 20px;font-weight:600;font-size:14px;min-height:44px;font-family:inherit}
+.btn2{background:#2A2540;color:#ECE9F5}
+.row{display:flex;align-items:center;gap:14px}
+.cv{border-radius:8px;display:flex;align-items:center;justify-content:center;font-family:"Space Grotesk",sans-serif;font-weight:700;color:#14121C;flex:none}
+.chip{background:#2A2540;color:#ECE9F5;border:0;border-radius:20px;padding:0 16px;min-height:36px;font-size:13px;font-family:inherit}
+.chip.on{background:#F5B83D;color:#14121C}
+.tag{display:inline-flex;align-items:center;min-height:24px;padding:0 10px;border-radius:12px;font-size:12px;font-weight:600;background:#2A2540;color:#ECE9F5}
+.tag.warn{background:#3A2E10;color:#F5B83D}
+.tag.ok{background:#16393A;color:#3DD6C3}
+.tag.err{background:#3D1F25;color:#F08A94}
+.fld{width:100%;box-sizing:border-box;background:#14121C;border:1px solid #3A3555;border-radius:8px;color:#ECE9F5;font-size:14px;min-height:44px;padding:0 14px;font-family:inherit}
+.lb{display:block;margin:12px 0 6px;color:#A9A4BD;font-size:13px}
+.ck{display:flex;align-items:center;gap:14px;min-height:44px;font-size:14px}
+.ck input{width:20px;height:20px;accent-color:#F5B83D}
+.ln{border-top:1px solid #2E2A44}
+.st{font-family:"Space Grotesk",sans-serif;font-size:24px;color:#F5B83D}
+</style></helmet>
+<div class="app"><nav class="sb" aria-label="Principal"><div class="big" style="font-size:20px;margin-bottom:14px">TrophyTracker</div><button class="chip" style="width:100%;min-height:44px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><span>Buscar</span><span class="mt" style="font-size:12px">Ctrl+K</span></button>
+<a class="nv" href="#">Painel</a>
+<a class="nv on" href="#">Biblioteca</a>
+<a class="nv" href="#">Conquistas</a>
+<a class="nv" href="#">Lista de desejos</a>
+<a class="nv" href="#">Sessões</a>
+<a class="nv" href="#">Estatísticas</a>
+<a class="nv" href="#">Sistemas</a>
+<a class="nv" href="#">Configurações</a>
+<div class="row" style="margin-top:auto;gap:10px"><div class="cv" role="img" aria-label="Avatar do RetroAchievements" style="width:40px;height:40px;border-radius:50%;background:#3DD6C3;border:2px solid #F5B83D;box-sizing:border-box">U</div><div><div style="font-size:14px;font-weight:600">Usuário</div><div class="mt">RetroAchievements</div></div></div></nav>
+<main class="mn" style="flex-direction:row;gap:20px"><section class="pn" style="width:300px;display:flex;flex-direction:column;gap:14px;align-self:flex-start"><div class="mt">‹ Biblioteca</div><div class="cv" style="height:170px;background:#F5B83D;font-size:56px">SM</div><div><h1 style="font-size:22px">Super Metroid</h1><div class="mt">Super Nintendo · 1994</div></div><div style="display:flex;flex-direction:column;gap:10px"><div><div class="row" style="justify-content:space-between;margin-bottom:6px"><span class="mt" style="color:#ECE9F5">Hardcore</span><span class="mt">31/42 conquistas · 360 pts</span></div><div class="bar"><i style="width:74%"></i></div></div><div><div class="row" style="justify-content:space-between;margin-bottom:6px"><span class="mt" style="color:#ECE9F5">Softcore</span><span class="mt">34/42 conquistas · 390 pts</span></div><div class="bar"><i style="width:81%"></i></div></div></div><button class="btn">Jogar</button><button class="btn btn2">Retomar do estado salvo</button><div class="mt">Último estado salvo há 2 h</div><div class="mt">Emulador: Snes9x (RetroArch)<br>~/Roms/SNES/Super Metroid.sfc</div></section><section style="flex:1;display:flex;flex-direction:column;gap:14px;min-width:0"><div class="row" style="gap:10px"><button class="chip on">Todas 42</button><button class="chip">Desbloqueadas 34</button><button class="chip">Faltando 8</button><button class="chip">Tipo ▾</button><button class="chip" style="margin-left:auto">Ordenar: Raridade ▾</button></div><div class="pn row" style="gap:12px;padding:12px 16px;background:#2A2540"><div class="cv" style="width:40px;height:40px;background:#3A2E10"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#F5B83D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18v.5"></path></svg></div><div style="flex:1"><div style="font-weight:600;font-size:14px">2 conquistas perdíveis ainda abertas</div><div class="mt">Pegue-as antes de avançar além do ponto indicado em cada uma.</div></div><button class="chip" style="min-height:44px">Ver perdíveis</button></div><div class="pn row" style="gap:16px;padding:14px 18px"><div class="cv" style="width:52px;height:52px;background:#F5B83D"></div><div style="flex:1;min-width:0"><div class="row" style="gap:8px;margin-bottom:2px"><span style="font-weight:600">Morph Ball</span><span class="tag ">Progressão</span><span class="tag ok">Desbloqueada</span></div><div class="mt">Obtenha a Bola Morfológica</div></div><div style="text-align:right"><div style="font-weight:600;color:#F5B83D">5 pts</div><div class="mt">92% dos jogadores</div></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div class="cv" style="width:52px;height:52px;background:#F5B83D"></div><div style="flex:1;min-width:0"><div class="row" style="gap:8px;margin-bottom:2px"><span style="font-weight:600">Primeiro chefe</span><span class="tag ">Progressão</span><span class="tag ok">Desbloqueada</span></div><div class="mt">Derrote Kraid</div></div><div style="text-align:right"><div style="font-weight:600;color:#F5B83D">10 pts</div><div class="mt">74% dos jogadores</div></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div class="cv" style="width:52px;height:52px;background:#3A3555"></div><div style="flex:1;min-width:0"><div class="row" style="gap:8px;margin-bottom:2px"><span style="font-weight:600">Sem pausa</span><span class="tag ok">Vitória</span></div><div class="mt">Zere o jogo em menos de 3h</div></div><div style="text-align:right"><div style="font-weight:600;color:#F5B83D">50 pts</div><div class="mt">8% dos jogadores</div></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div class="cv" style="width:52px;height:52px;background:#3A3555"></div><div style="flex:1;min-width:0"><div class="row" style="gap:8px;margin-bottom:2px"><span style="font-weight:600">Coletor</span><span class="tag warn">Perdível</span></div><div class="mt">Pegue 100% dos itens</div></div><div style="text-align:right"><div style="font-weight:600;color:#F5B83D">25 pts</div><div class="mt">12% dos jogadores</div></div></div><div class="pn row" style="gap:16px;padding:14px 18px"><div class="cv" style="width:52px;height:52px;background:#3A3555"></div><div style="flex:1;min-width:0"><div class="row" style="gap:8px;margin-bottom:2px"><span style="font-weight:600">Tanque escondido</span><span class="tag warn">Perdível</span></div><div class="mt">Pegue o tanque da sala secreta antes de derrotar Kraid</div></div><div style="text-align:right"><div style="font-weight:600;color:#F5B83D">10 pts</div><div class="mt">18% dos jogadores</div></div></div></section></main>
+</div></x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1240,"height":780}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script></body></html>

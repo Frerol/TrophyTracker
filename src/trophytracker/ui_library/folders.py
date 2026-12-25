@@ -15,7 +15,8 @@ from ..console_names import console_name
 from ..domain import RomFolder
 from ..errors import BusyError, Cancelled, TrackerError
 from ..jobs import Cancellation
-from ..ui_shell.components import Button, FlowLayout, label
+from ..ui_shell.components import Button, EditorDialog, FlowLayout, label, wrapped
+from ..ui_shell.folder_editor import FolderEditor
 from ..ui_shell.path_text import display_path
 from ..ui_shell.ports import Display, Services, ShellPort
 
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 ScanDelegate = Callable[[int | None, Path | None, int | None, Display], None]
 
 
-class FoldersDialog(QDialog):
+class FoldersDialog(EditorDialog):
     """Manage one captured account's scan roots and start scans through the shell."""
 
     scan_folder_requested = Signal(int)
@@ -44,12 +45,17 @@ class FoldersDialog(QDialog):
         self._delegate: ScanDelegate | None = None
         self._loaded = False
         self._closed = False
+        self._folder_editor: FolderEditor | None = None
         self.finished.connect(self._mark_closed)
         self.setWindowTitle("ROM folders")
-        self.resize(640, 420)
+        self.resize(590, 440)
         self.setAccessibleName("ROM folders")
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 22)
+        layout.setSpacing(10)
+        layout.addWidget(label("ROM folders", "dialogTitle"))
+        layout.addWidget(wrapped("Manage the folders used to build your local Library."))
         console_row = QHBoxLayout()
         console_row.addWidget(label("Console"))
         self.console = QComboBox()
@@ -64,6 +70,8 @@ class FoldersDialog(QDialog):
 
         self.folder_list = QListWidget()
         self.folder_list.setAccessibleName("ROM folders")
+        self.folder_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.folder_list.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self.folder_list.currentItemChanged.connect(lambda *_: self._update_actions())
         layout.addWidget(self.folder_list, 1)
 
@@ -108,6 +116,8 @@ class FoldersDialog(QDialog):
 
     def _mark_closed(self, *_: object) -> None:
         self._closed = True
+        if self._folder_editor is not None:
+            self._folder_editor.reject()
 
     def _current(self) -> bool:
         return not self._closed and self._display.matches(self._shell.display())
@@ -170,6 +180,7 @@ class FoldersDialog(QDialog):
             item = QListWidgetItem(f"{name}: {display_path(folder.path, self._home)}")
             item.setData(Qt.ItemDataRole.UserRole, folder.id)
             item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name}: {folder.path}")
+            item.setToolTip(str(folder.path))
             self.folder_list.addItem(item)
             if folder.id == selected_id:
                 self.folder_list.setCurrentItem(item)
@@ -194,13 +205,25 @@ class FoldersDialog(QDialog):
         if console_id is None:
             self._warning("Select a console before adding a folder.")
             return
-        directory = QFileDialog.getExistingDirectory(self, "Choose ROM folder")
-        if not directory or not self._current():
+        if self._folder_editor is not None:
+            return
+        editor = FolderEditor(self, self.console.currentText(), self._home)
+        self._folder_editor = editor
+
+        def finished(result: int) -> None:
+            self._folder_editor = None
+            if result == QDialog.DialogCode.Accepted and editor.selected_path is not None and self._current():
+                self._save_folder(console_id, editor.selected_path)
+            editor.deleteLater()
+
+        editor.finished.connect(finished)
+        editor.open()
+
+    def _save_folder(self, console_id: int, path: Path) -> None:
+        if self._account is None:
             return
         account_id = self._account.id
         roms = self._services.foundation.roms
-        path = Path(directory)
-
         foundation = self._services.foundation
         self.add_button.setEnabled(False)
 

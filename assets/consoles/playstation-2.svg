@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="ps2-title ps2-desc">
+  <title id="ps2-title">PlayStation 2</title>
+  <desc id="ps2-desc">初代PlayStation 2の横置き本体。段差のある黒い筐体、放熱リブ、青いPS2マーク、前面のディスクトレーとメモリーカード口・コントローラー端子。</desc>
+  <defs>
+<linearGradient id="ps2-top" x1="0%" y1="0%" x2="65%" y2="100%"><stop offset="0.00" stop-color="#3c4350"/><stop offset="0.50" stop-color="#292f3b"/><stop offset="1.00" stop-color="#202835"/></linearGradient>
+<linearGradient id="ps2-front" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#303c4c"/><stop offset="1.00" stop-color="#182736"/></linearGradient>
+<linearGradient id="ps2-side" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.00" stop-color="#26374a"/><stop offset="1.00" stop-color="#101f31"/></linearGradient>
+<linearGradient id="ps2-base" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#182b3e"/><stop offset="1.00" stop-color="#111e30"/></linearGradient>
+<linearGradient id="ps2-blue" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0.00" stop-color="#8586de"/><stop offset="1.00" stop-color="#53aacf"/></linearGradient>
+<filter id="ps2-shadow" x="-22%" y="-22%" width="144%" height="156%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="7" stdDeviation="5" flood-color="#101827" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <g filter="url(#ps2-shadow)" stroke-linejoin="round" stroke-linecap="round">
+<path d="M 16.50,158.74 Q 16.05,159.21 16.95,159.49 L 180.75,210.45 Q 181.65,210.73 182.10,210.26 L 182.10,227.26 Q 181.65,227.73 180.75,227.45 L 16.95,176.49 Q 16.05,176.21 16.50,175.74 Z" fill="url(#ps2-front)" />
+<path d="M 180.75,210.45 Q 181.65,210.73 182.10,210.26 L 233.40,156.68 Q 233.85,156.21 232.95,155.93 L 232.95,172.93 Q 233.85,173.21 233.40,173.68 L 182.10,227.26 Q 181.65,227.73 180.75,227.45 Z" fill="url(#ps2-side)" />
+<g transform="matrix(.9 .28 .45 -.47 12 161)">
+<rect x="2" y="5" width="184" height="116" rx="1" fill="url(#ps2-base)" />
+</g>
+<path d="M 12.45,142.53 Q 12.00,143.00 12.90,143.28 L 182.10,195.92 Q 183.00,196.20 183.45,195.73 L 183.45,213.73 Q 183.00,214.20 182.10,213.92 L 12.90,161.28 Q 12.00,161.00 12.45,160.53 Z" fill="url(#ps2-front)" />
+<path d="M 182.10,195.92 Q 183.00,196.20 183.45,195.73 L 239.25,137.45 Q 239.70,136.98 238.80,136.70 L 238.80,154.70 Q 239.70,154.98 239.25,155.45 L 183.45,213.73 Q 183.00,214.20 182.10,213.92 Z" fill="url(#ps2-side)" />
+<g transform="matrix(.9 .28 .45 -.47 12 143)">
+<rect x="0" y="0" width="190" height="126" rx="1" fill="url(#ps2-top)" />
+</g>
+<path d="M 12.90,149.28 L 182.10,201.92" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 183.45,201.73 L 238.80,143.92" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 183.45,200.93 L 238.80,143.12" fill="none" stroke="#526075" stroke-width=".45"/>
+<path d="M 12.90,153.28 L 182.10,205.92" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 183.45,205.73 L 238.80,147.92" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 183.45,204.93 L 238.80,147.12" fill="none" stroke="#526075" stroke-width=".45"/>
+<path d="M 12.90,157.28 L 182.10,209.92" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 183.45,209.73 L 238.80,151.92" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 183.45,208.93 L 238.80,151.12" fill="none" stroke="#526075" stroke-width=".45"/>
+<path d="M 16.95,164.49 L 180.75,215.45" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 182.10,215.26 L 232.95,162.15" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 16.95,168.49 L 180.75,219.45" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 182.10,219.26 L 232.95,166.15" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 16.95,172.49 L 180.75,223.45" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<path d="M 182.10,223.26 L 232.95,170.15" fill="none" stroke="#07172b" stroke-width="1.3"/>
+<g transform="matrix(.9 .28 0 1 12.0 143.0)">
+<rect x="52" y="2" width="116" height="13" rx="0.5" fill="#172739" stroke="#435366" stroke-width=".5"/>
+<path d="M 55 13.5 L 165 13.5" fill="none" stroke="#5c6675" stroke-width="0.6" />
+<text x="59" y="8" font-family="Arial, Helvetica, sans-serif" font-size="3.4" fill="#c2c9d2" font-weight="bold" letter-spacing=".1">SONY</text>
+<g transform="translate(155 7) scale(0.28)">
+<path d="M 7 5 L 1 7 Q -4 9 1 11 L 7 13 V 9 L 3 9 L 7 7 Z" fill="#e2b83d" />
+<path d="M 12 5 L 19 3 Q 26 4 23 7 L 13 11 V 8 L 19 6 L 16 6 Z" fill="#3ca889" />
+<path d="M 7 13 L 13 11 L 23 7 L 23 10 L 14 14 Q 10 16 7 14 Z" fill="#3e85b5" />
+<path d="M 7 -12 L 15 -9 C 22 -7 23 1 16 2 L 12 .5 V -4 L 15 -3 C 18 -3 18 -6 15 -7 L 12 -8 V 8 L 7 6 Z" fill="#df514c" />
+</g>
+<rect x="8" y="3" width="17" height="3.8" rx="0.6" fill="#667185" />
+<rect x="8.8" y="4.1" width="15.4" height="1.9" rx="0.4" fill="#0d1e32" />
+<rect x="30" y="3" width="17" height="3.8" rx="0.6" fill="#667185" />
+<rect x="30.8" y="4.1" width="15.4" height="1.9" rx="0.4" fill="#0d1e32" />
+<rect x="176" y="2.6999999999999997" width="6" height="4.2" rx="0.7" fill="#586274" />
+<circle cx="179" cy="4.8" r="0.9" fill="#7fde88" />
+<rect x="176" y="10.4" width="6" height="4.2" rx="0.7" fill="#586274" />
+<circle cx="179" cy="12.5" r="0.9" fill="#5f9de1" />
+</g>
+<g transform="matrix(.9 .28 0 1 14.25 140.65)">
+<rect x="8" y="20.3" width="17" height="8" rx="1.5" fill="#637083" />
+<rect x="9" y="21.3" width="15" height="5.7" rx="1" fill="#0a1d30" />
+<rect x="10.2" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="11.649999999999999" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="13.1" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="14.549999999999999" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="16.0" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="17.45" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="18.9" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="20.35" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="21.799999999999997" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="30" y="20.3" width="17" height="8" rx="1.5" fill="#637083" />
+<rect x="31" y="21.3" width="15" height="5.7" rx="1" fill="#0a1d30" />
+<rect x="32.2" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="33.650000000000006" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="35.1" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="36.550000000000004" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="38.0" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="39.45" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="40.900000000000006" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="42.35" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="43.800000000000004" y="23.2" width="0.55" height="1" rx="0.15" fill="#b7bdbe" />
+<rect x="56" y="22.5" width="6.3" height="4" rx="0.4" fill="#657589" />
+<rect x="56.6" y="23.2" width="5.1" height="2.6" rx="0.3" fill="#091e31" />
+<rect x="65" y="22.5" width="6.3" height="4" rx="0.4" fill="#657589" />
+<rect x="65.6" y="23.2" width="5.1" height="2.6" rx="0.3" fill="#091e31" />
+</g>
+<g transform="matrix(.9 .28 .45 -.47 12 142.6)">
+<g transform="translate(57 62) scale(1.12 -1.12)">
+<path d="M 0 24 V 0 H 20 V 12 H 0 M 46 0 H 26 V 12 H 46 V 24 H 26 M 52 0 H 72 V 12 H 52 V 24 H 72" fill="none" stroke="url(#ps2-blue)" stroke-width="1.5" stroke-linecap="square"/>
+</g>
+<text transform="translate(98 31) scale(1 -1)" font-family="Arial, Helvetica, sans-serif" font-size="5.2" fill="#778291" text-anchor="middle">PlayStation 2</text>
+<path d="M 6 123 L 185 123" fill="none" stroke="#636d7a" stroke-width="0.45" />
+</g>
+</g>
+</svg>

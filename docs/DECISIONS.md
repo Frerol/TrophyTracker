@@ -172,3 +172,40 @@
   replaces old event progress from the completion pages, preserving snapshots
   obtained by opening an event. Zero unlocks from an explicit lookup can be
   shown in that event's detail. No schema migration is needed.
+
+## Desktop redesign, part 1
+
+- The sidebar keeps its 220 px width at the minimum window size, with full
+  destination names and keyboard shortcuts. Search opens the catalog within
+  Home. The dashboard uses its own space for profile and library data, with
+  the catalog search field shown when the explorer opens.
+- Home keeps the four existing profile metrics, with a short note under each
+  number. RetroAchievements activity for followed users stays in Recent
+  Activity with a manual Refresh button. Dates there are relative, with the
+  exact UTC time in the tooltip and accessible description. This and the two
+  points below replace the visible texts and fixed heights of GUI-HOME-8, 12,
+  14 and 15 with those of the design, under PLAN-LOOK-3.
+- Continue Playing shows five games and Recent Activity three users. Show all
+  expands the panel in place, so Home has a single scroll bar. A game's title
+  opens its details and Play is the row's only button.
+- Now Playing shows the title without a prefix. A turquoise dot and the
+  session time mark a local launch, and "Recent RA activity" marks a remote
+  one. The percentage is in the count's tooltip and accessible name. The
+  session time and the unlocks counted for it come from a matching active
+  local launch. View achievements expands the achievement tabs.
+- An award without an image uses a coloured star. The colour follows the kind
+  reported by RetroAchievements, and the kind is always written below. The
+  design's gold, silver and bronze tiers have no source and are not shown.
+  Below 860 px of page width Home previews three awards instead of four.
+- Editors are frameless rounded windows that can be moved by any empty area.
+  Fields keep Alt shortcuts without an underlined letter.
+- Settings groups routine sync actions in Sync, and the explorer retains
+  selected-console and full-catalog fetches. The Sync result describes the
+  operation run in the current Settings session. The profile sync date comes
+  from the database.
+- System cards show example extensions only where the scanner can identify
+  the console from the extension alone. The shared ROM folder form accepts a
+  path or a folder picked with Browse. It stages the folder in Add/Edit
+  System and saves it in the Library folder manager. Scanning is requested
+  separately. Existing folder assignments and removal confirmations still
+  apply.
