@@ -99,7 +99,7 @@ class SyncTest(FoundationTest):
         self.profile_responses([{"GameID": 911, "ConsoleID": 101, "NumAwarded": 2, "MaxPossible": 3}])
         self.api.add("GetAchievementOfTheWeek", {"Achievement": {"Title": "Weekly challenge"},
                                                  "Game": {"Title": "Weekly game"},
-                                                 "Console": {"Name": "Weekly console"},
+                                                 "Console": {"Title": "Weekly console"},
                                                  "StartAt": "2026-12-23 12:00:00",
                                                  "Unlocks": [{"User": "FixtureOtherPlayer"}]})
         first = len(self.api.calls)
