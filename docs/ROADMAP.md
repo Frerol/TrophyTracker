@@ -3,25 +3,102 @@
 Behavior is defined in [the specification](spec/README.md). This file owns
 order and status.
 
-## 1. Desktop — in progress
+Linux is released first. Windows follows once it is validated on a real
+machine, and the Android companion starts only after desktop 1.0.
+
+## 1. Desktop 0.1 beta, Linux — in progress
+
+**Done when** the AppImage is published and every item below is checked.
+
+**Built**
 
 - [x] Foundation, sync, library, artwork, emulators, interface
 - [x] Legacy import, checked against a copy of a real database (2026-12-23)
 - [x] Game and achievement detail screens
-- [ ] Use with a real account: sync, scan and launching a game
 - [x] License: GPL-3.0-or-later
+
+**Features**, specified in [section 16](spec/gui.md)
+
+- [ ] Show finished games in the catalog (PLAN-CAT-1)
+- [ ] Mark missable, progression and win condition achievements (PLAN-TYPE-1)
+- [ ] Sort the library by title, progress or last launched (PLAN-SORT-1)
+
+**Safety and service use**, also in section 16
+
+- [ ] Tell the user when an API key is not in the system vault (PLAN-SAFE-1)
+- [ ] Save a safety copy before a restore (PLAN-SAFE-2) and state what a backup
+  covers (PLAN-SAFE-3)
+- [ ] Fetch followed-user activity only on request (PLAN-NET-1) and respect the
+  full wait time RetroAchievements asks for (PLAN-NET-2)
+
+**Build and packaging**
+
+- [x] CI: run the tests on Linux and Windows for every push
 - [ ] Include `LICENSE` in the AppImage and Windows packages
 - [ ] Linux AppImage
-- [ ] Windows build and native validation
-- [ ] First release
+- [ ] Test the AppImage on a clean system of a second distribution: first start,
+  bundled tools, notices and assets, keyboard use, and display scaling
 
-Later: lists redesign, onboarding, tray mode.
+**Real use, with the AppImage and a real account**
 
-## 2. Android companion — planned, blocked by the desktop
+- [ ] Sync the profile and the catalog
+- [ ] Scan a real library and record how many ROMs stay unmatched, and why
+- [ ] Launch games through native RetroArch, a Flatpak and an EmuDeck launcher
+- [ ] Use previously loaded data without a connection
+- [ ] Back up and restore
+- [ ] One week of regular use without data loss, crashes or a blocking bug
 
-**Starts only when the desktop app is stable.** Proposed meaning of stable: the
-first release is published for Linux, Windows is validated, and two weeks of
-regular use pass without data loss, crashes or a blocking bug.
+**Release**
+
+- [ ] Minimal first run: with no account, Home leads to the account, ROM folder
+  and emulator settings
+- [ ] Update notice: connect the existing notice strip to GitHub releases
+- [ ] Issue template that warns against sharing the web API key
+- [ ] Version number, changelog and checksums
+- [ ] Publish 0.1 beta and update the README with the download
+
+## 2. Desktop 0.2, Windows — planned
+
+- [ ] Windows build
+- [ ] Validation on a real Windows machine: credential vault, scan and hashing,
+  launching games, display scaling, backup and restore
+- [ ] Publish for Windows and Linux, and update the README
+
+## 3. Desktop 1.0 — planned
+
+In this order. The requirements are in sections 15 and 16 of the
+[interface specification](spec/gui.md).
+
+1. Settings reorganization and full onboarding (PLAN-SET), with covers in the
+   full backup (PLAN-SAFE-4)
+2. Lists redesign (PLAN-LISTS), with the Want to Play import (PLAN-WANT-1)
+3. Choosing which copy to launch (PLAN-COPY-1) and multi-disc playlists
+   (PLAN-DISC-1)
+4. ROM help: why a file is not recognized (PLAN-WHY-1) and moving a ROM folder
+   (PLAN-MOVE-1)
+5. Achievement help: rarity (PLAN-RARE-1), pinned goals and notes (PLAN-NOTE-1)
+6. Own recent unlocks (PLAN-UNLOCK-1) and the Almost there filter (PLAN-NEAR-1)
+7. What to play now (PLAN-PICK-1)
+8. Catalog restyle, screen states and accessibility review (PLAN-X)
+
+**Done when** these are released on both platforms and two weeks of regular use
+pass without data loss, crashes or a blocking bug.
+
+If 1.0 grows too large, postpone multi-disc playlists and What to play now
+first.
+
+**After 1.0**
+
+- Achievement set changes (PLAN-DIFF-1)
+- Duplicate ROM report (PLAN-DUP-1)
+- Controller mode (PLAN-PAD-1)
+- Tray mode (PLAN-TRAY), last because it depends on investigating how to detect
+  running emulators and read their logs
+
+## 4. Android companion — planned, blocked by desktop 1.0
+
+**Starts only when desktop 1.0 is released.** The one exception is step 1 below,
+which can happen now because the answer may also affect the desktop app.
 
 **Purpose:** consult RetroAchievements progress on a phone, mainly "what is
 missing in this game" while playing elsewhere. Unofficial, free and without ads,
@@ -45,8 +122,7 @@ the prototype.
 
 **Steps**
 
-1. Ask RetroAchievements about third-party apps, API use and naming. This can
-   happen before the desktop is stable.
+1. Ask RetroAchievements about third-party apps, API use and naming.
 2. Prototype: sign-in, recent games and one game's achievements. Use it for a
    week and decide whether to continue.
 3. Complete the first version and test on real devices.

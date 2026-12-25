@@ -1,5 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
@@ -65,7 +66,7 @@ class LaunchServiceTests(FoundationTest):
         result = self.launch.play_copy(self.alice, copy.id)
         self.assertEqual(len(self.spawned), 1)
         argv, process = self.spawned[0]
-        self.assertEqual(argv, ("/opt/emu", "--fullscreen", str(copy.path)))
+        self.assertEqual(argv, (str(Path("/opt/emu")), "--fullscreen", str(copy.path)))
         session = result.session
         self.assertEqual(session.account_id, self.alice)
         self.assertEqual(session.rom_id, copy.id)
@@ -226,11 +227,13 @@ class LaunchServiceTests(FoundationTest):
         """LIB-39, LIB-41, LIB-42: the public service discovers and publishes folder candidates."""
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            emulator = executable(root / "retroarch")
+            emulator = executable(root / ("retroarch.exe" if sys.platform == "win32"
+                                          else "retroarch"))
             published: list[EmulatorCandidate] = []
-            result = self.launch.discover(
-                1, Cancellation(), root=root, publish=published.append,
-            )
+            with mock.patch.object(Path, "home", return_value=root / "home"):
+                result = self.launch.discover(
+                    1, Cancellation(), root=root, publish=published.append,
+                )
         self.assertEqual(
             result.candidates,
             (EmulatorCandidate("RetroArch", emulator, True),),

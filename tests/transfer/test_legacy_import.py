@@ -49,7 +49,7 @@ class LegacyImportTests(FoundationTest):
         ):
             self.source_db.touch()
             with patch("trophytracker.transfer.discovery.sys.frozen", False, create=True):
-                self.assertEqual(discover_legacy_database(), self.source_db)
+                self.assertEqual(discover_legacy_database(), self.source_db.resolve())
             with patch("trophytracker.transfer.discovery.sys.frozen", True, create=True):
                 self.assertEqual(discover_legacy_database(),
                                  local / LEGACY_VAULT_SERVICE / "database" / filename)
@@ -157,14 +157,19 @@ class LegacyImportTests(FoundationTest):
         self.assertIsNone(copies["no_set.gba"].game_id)
         with self.app.database.transaction() as db:
             unowned_rom = db.execute(
-                "SELECT account_id,game_id FROM rom WHERE path='/games/shared/unowned.gba'"
+                "SELECT account_id,game_id FROM rom WHERE path=?",
+                (str(Path("/games/shared/unowned.gba")),),
             ).fetchone()
             unowned_folder = db.execute(
-                "SELECT account_id FROM folder WHERE path='/games/shared'").fetchone()
+                "SELECT account_id FROM folder WHERE path=?",
+                (str(Path("/games/shared")),),
+            ).fetchone()
             pending = db.execute("SELECT count(*) FROM credential_deletion").fetchone()[0]
             pref = db.execute(
                 "SELECT value FROM account_pref WHERE account_id=? AND key='custom.key'",
                 (nora.id,)).fetchone()
+        self.assertIsNotNone(unowned_rom)
+        self.assertIsNotNone(unowned_folder)
         self.assertEqual((unowned_rom[0], unowned_rom[1]), (None, 700))
         self.assertIsNone(unowned_folder[0])
         self.assertEqual(pending, 0)
@@ -347,8 +352,10 @@ class LegacyImportTests(FoundationTest):
         with self.app.database.transaction() as db:
             folders = {row[0]: row[1] for row in db.execute("SELECT path,account_id FROM folder")}
             roms = {row[0]: row[1] for row in db.execute("SELECT path,account_id FROM rom")}
-        self.assertEqual(folders, {"/owned": nora.id, "/unowned": None})
-        self.assertEqual(roms, {"/owned/one.gba": nora.id, "/unowned/two.gba": None})
+        self.assertEqual(folders, {str(Path("/owned")): nora.id, str(Path("/unowned")): None})
+        self.assertEqual(roms,
+                         {str(Path("/owned/one.gba")): nora.id,
+                          str(Path("/unowned/two.gba")): None})
 
     def test_oldest_version_defaults_missing_later_fields(self) -> None:
         """LEGACY-4, LEGACY-5, LEGACY-6, LEGACY-7."""

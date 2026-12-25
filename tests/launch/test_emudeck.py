@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 import logging
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
@@ -199,10 +201,20 @@ class EmuDeckDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.discover(3).candidates, ())
 
         launchers = self.launchers()
-        plain(launchers / "retroarch.sh")
-        self.assertEqual(self.discover(3).candidates, ())
-        executable(launchers / "duckstation.sh")
-        result = self.discover(12)
+        retroarch = plain(launchers / "retroarch.sh")
+        # Windows cannot represent a missing POSIX execute bit.
+        access = (mock.patch.object(
+                      discovery_module.os, "access", wraps=discovery_module.os.access,
+                      side_effect=lambda path, mode: (
+                          False if path == retroarch and mode == discovery_module.os.X_OK
+                          else mock.DEFAULT
+                      ),
+                  )
+                  if sys.platform == "win32" else nullcontext())
+        with access:
+            self.assertEqual(self.discover(3).candidates, ())
+            executable(launchers / "duckstation.sh")
+            result = self.discover(12)
         self.assertEqual(
             [candidate.name for candidate in result.candidates],
             ["DuckStation"],
@@ -377,10 +389,10 @@ class EmuDeckCoreDiscoveryTests(unittest.TestCase):
     def test_launcher_is_recognized_as_retroarch(self) -> None:
         """LIB-44 errata: cores.py recognizes the launcher filename as RetroArch."""
         self.assertTrue(cores_module.is_retroarch_executable(
-            self.root / "retroarch.sh",
+            self.root / "retroarch.sh", platform="linux",
         ))
         self.assertFalse(cores_module.is_retroarch_executable(
-            self.root / "duckstation.sh",
+            self.root / "duckstation.sh", platform="linux",
         ))
 
 

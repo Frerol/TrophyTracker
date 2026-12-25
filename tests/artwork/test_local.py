@@ -50,7 +50,7 @@ class LocalArtworkTests(ArtworkCase):
         xdg.mkdir()
         home.mkdir()
         patcher = mock.patch.dict(
-            os.environ, {"XDG_CACHE_HOME": str(xdg), "HOME": str(home)}, clear=False)
+            os.environ, {"XDG_CACHE_HOME": str(xdg), "HOME": str(home), "USERPROFILE": str(home)}, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
         return xdg, home
@@ -113,7 +113,7 @@ class LocalArtworkTests(ArtworkCase):
 
     def test_dolphin_first_directory_is_preferred(self) -> None:
         """LIB-32, LIB-37."""
-        xdg, home = self.patch_home()
+        self.patch_home()
         expected = dolphin_cover_paths("NAXE42")
         rom = self.index("NAXE42.iso", console_id=19, content=wii_iso())
         for path, color in ((expected[0], (255, 0, 0, 255)),

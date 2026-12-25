@@ -2,6 +2,8 @@
   <img src="assets/branding/trophytracker-logo.png" alt="Trophy Tracker" width="480">
 </h1>
 
+<p align="center"><a href="https://ko-fi.com/P2S82BD7LL"><img src="https://img.shields.io/badge/Ko--fi-Support%20the%20project-FF5E5B?logo=ko-fi&amp;logoColor=white" alt="Support the project on Ko-fi"></a></p>
+
 TrophyTracker is a desktop companion for
 [RetroAchievements](https://retroachievements.org). It brings your ROM library,
 achievement progress and game lists together in one place, and starts games in
@@ -82,8 +84,10 @@ comes with Dolphin, to be matched.
 
 ## Data and privacy
 
-- Your API key is stored in the operating system's credential vault, not in the
-  database.
+- Your API key is stored in the operating system's credential vault. If the
+  vault is unavailable, the key is kept in the local database instead, and local
+  backups can then contain it. Portable exports never include it.
+- Backups cover the database. Covers you chose yourself are not included yet.
 - Library, progress and settings stay on your computer. The app contacts
   RetroAchievements for your data and artwork, and the libretro thumbnails on
   GitHub and GameTDB for other covers.
@@ -105,6 +109,11 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .
 - [Provenance](docs/PROVENANCE.md): this version was rewritten from a written
   specification, without reusing the code of the earlier project. AI tools were
   used extensively to write it.
+
+## Support
+
+TrophyTracker is free and maintained in spare time. If it is useful to you, you
+can support it on [Ko-fi](https://ko-fi.com/P2S82BD7LL).
 
 ## License
 

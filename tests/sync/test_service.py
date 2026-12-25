@@ -291,7 +291,7 @@ class SyncTest(FoundationTest):
         jobs = self.app.jobs
         release = Event()
         self.addCleanup(release.set)
-        scan = jobs.start("Library scan", self.account, lambda ctx: release.wait(2))
+        scan = jobs.start("Library scan", self.account, lambda ctx: release.wait())
         with self.assertRaises(BusyError) as exc:
             jobs.start("Hashes", self.account, self.sync.hashes)
         self.assertEqual(exc.exception.running, "Library scan")

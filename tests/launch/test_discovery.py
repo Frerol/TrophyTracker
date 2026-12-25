@@ -1,5 +1,7 @@
+from contextlib import nullcontext
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
@@ -122,11 +124,15 @@ class DiscoveryTests(unittest.TestCase):
         folder = self.root / "bits"
         plain(folder / "retroarch")
         plain(folder / "PPSSPPWindows64.exe")
-        self.assertEqual(self.discover(1, root=folder).candidates, ())
-        self.assertEqual(
-            [c.executable.name for c in self.discover(41, root=folder).candidates],
-            ["PPSSPPWindows64.exe"],
-        )
+        # Windows cannot represent a missing POSIX execute bit.
+        access = (mock.patch.object(discovery_module.os, "access", return_value=False)
+                  if sys.platform == "win32" else nullcontext())
+        with access:
+            self.assertEqual(self.discover(1, root=folder).candidates, ())
+            self.assertEqual(
+                [c.executable.name for c in self.discover(41, root=folder).candidates],
+                ["PPSSPPWindows64.exe"],
+            )
 
     def test_symlink_aliases_deduplicate_preserving_usable_path(self) -> None:
         """LIB-40: aliases resolving to the same executable appear once."""
