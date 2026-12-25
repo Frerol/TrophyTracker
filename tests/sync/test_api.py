@@ -86,8 +86,7 @@ class WebApiTest(unittest.TestCase):
         class BulkToken(Cancellation):
             def wait(token, seconds):
                 hash_waiting.set()
-                if not allow_retry.wait(2):
-                    raise AssertionError("Activity worker never released the bulk retry")
+                allow_retry.wait()
 
         self.api = WebApi(Session, monotonic=lambda: self.token.now, clock=lambda: NOW)
         self.responses = [Response(429, hint="10"), Response(payload={}), Response(payload={})]

@@ -175,7 +175,7 @@ class FolderDialogTests(LibraryGuiCase):
         from threading import Event
         release = Event()
         self.addCleanup(release.set)
-        self.window.coordinate("Sync Everything", lambda ctx: release.wait(1),
+        self.window.coordinate("Sync Everything", lambda ctx: release.wait(),
                                lambda _: None, lambda _: None,
                                display=self.window.display())
         dialog = self.open_dialog()

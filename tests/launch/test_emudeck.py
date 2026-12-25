@@ -201,14 +201,20 @@ class EmuDeckDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.discover(3).candidates, ())
 
         launchers = self.launchers()
-        plain(launchers / "retroarch.sh")
+        retroarch = plain(launchers / "retroarch.sh")
         # Windows cannot represent a missing POSIX execute bit.
-        access = (mock.patch.object(discovery_module.os, "access", return_value=False)
+        access = (mock.patch.object(
+                      discovery_module.os, "access", wraps=discovery_module.os.access,
+                      side_effect=lambda path, mode: (
+                          False if path == retroarch and mode == discovery_module.os.X_OK
+                          else mock.DEFAULT
+                      ),
+                  )
                   if sys.platform == "win32" else nullcontext())
         with access:
             self.assertEqual(self.discover(3).candidates, ())
-        executable(launchers / "duckstation.sh")
-        result = self.discover(12)
+            executable(launchers / "duckstation.sh")
+            result = self.discover(12)
         self.assertEqual(
             [candidate.name for candidate in result.candidates],
             ["DuckStation"],

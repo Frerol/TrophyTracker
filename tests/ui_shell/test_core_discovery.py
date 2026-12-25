@@ -53,7 +53,7 @@ class FakeLaunch:
         if gate is not None:
             started, release = gate
             started.set()
-            release.wait(2)
+            release.wait()
             token.check()
         home = self.home
         if flatpak_id is not None and flatpak_id in self.flatpak_homes:
@@ -112,11 +112,12 @@ class CoreSettingsTests(unittest.TestCase):
             QTest.qWait(5)
         self.assertTrue(condition(), "Background result did not settle")
 
-    def select_console(self, console_id: int) -> None:
+    def select_console(self, console_id: int, *, wait_for_idle: bool = True) -> None:
         index = self.emulator.console.findData(console_id)
         self.assertGreaterEqual(index, 0)
         self.emulator.console.setCurrentIndex(index)
-        self.poll(lambda: self.window._dispatcher.idle)
+        if wait_for_idle:
+            self.poll(lambda: self.window._dispatcher.idle)
 
     def native_folders(self) -> tuple[Path, Path]:
         base = self.home / ".config" / "retroarch"
@@ -290,7 +291,7 @@ class CoreSettingsTests(unittest.TestCase):
         def routed(console_id, executable, token, *, flatpak_id=None):
             if str(executable) == str(first_executable) and flatpak_id is None:
                 started.set()
-                release.wait(2)
+                release.wait()
                 token.check()
                 return discover_cores(
                     console_id, executable, token,
@@ -339,7 +340,7 @@ class CoreSettingsTests(unittest.TestCase):
         self.emulator.executable.setText(str(executable))
         self.poll(started.is_set)
         self.launch.gates.pop(str(executable), None)
-        self.select_console(5)
+        self.select_console(5, wait_for_idle=False)
         self.emulator.executable.setText(str(executable))
         self.poll(lambda: self.emulator.core.text() == str(gba))
         release.set()

@@ -184,7 +184,7 @@ class ScanAndVerifyTests(LibraryGuiCase):
         release = Event()
         self.addCleanup(release.set)
         self.foundation.jobs.start("Sync Everything", self.alice.id,
-                                   lambda ctx: release.wait(2))
+                                   lambda ctx: release.wait())
         with patch.object(QMessageBox, "warning") as warning:
             self.page.scan_all_action.trigger()
             self.poll(lambda: warning.called)
@@ -236,7 +236,7 @@ class AutomaticMatchTests(LibraryGuiCase):
 
         def auto_hook(ctx, rom_ids):
             started.set()
-            release.wait(1)
+            release.wait()
             ctx.token.check()
             self.foundation.roms.set_match(self.alice.id, first.id, 2, manual=False)
             self.foundation.roms.set_match(self.alice.id, second.id, 3, manual=False)
@@ -351,7 +351,7 @@ class HashFetchTests(LibraryGuiCase):
         def hash_hook(ctx, automatic):
             ctx.report(JobProgress("Console hashes", 1, 2))
             reported.set()
-            release.wait(1)
+            release.wait()
             ctx.token.check()
             return SyncSummary(rematched=1, remaining_unmatched=1)
 
@@ -436,7 +436,7 @@ class HashFetchTests(LibraryGuiCase):
         release = Event()
         self.addCleanup(release.set)
         self.foundation.jobs.start("Sync Everything", self.alice.id,
-                                   lambda ctx: release.wait(2))
+                                   lambda ctx: release.wait())
         with patch.object(QMessageBox, "warning") as warning:
             self.page._start_hash_fetch(
                 self.alice.id, (5,), automatic=True, bypass=False, manual=False,
@@ -457,7 +457,7 @@ class HashFetchTests(LibraryGuiCase):
         release = Event()
         self.addCleanup(release.set)
         self.foundation.jobs.start("Sync Everything", self.alice.id,
-                                   lambda ctx: release.wait(2))
+                                   lambda ctx: release.wait())
         with patch.object(QMessageBox, "warning") as warning:
             self.page.fetch_hashes_button.click()
             self.poll(lambda: warning.called)

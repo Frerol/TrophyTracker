@@ -259,7 +259,7 @@ class ShellTests(unittest.TestCase):
 
         def work(token):
             work_started.set()
-            release.wait(1)
+            release.wait()
             return get_ident()
 
         self.window.submit(work, successes.append, failures.append, display=original)
@@ -284,7 +284,7 @@ class ShellTests(unittest.TestCase):
 
         def synchronize(ctx):
             ctx.report(JobProgress("Catalog", 1, 2))
-            release.wait(1)
+            release.wait()
             return 2
 
         done = []
@@ -393,7 +393,7 @@ class ShellTests(unittest.TestCase):
             while not token.cancelled and not finish.wait(0.005):
                 pass
             cancelled.set()
-            finish.wait(1)
+            finish.wait()
             return "late"
 
         self.window.submit(work, published.append, published.append)
@@ -452,7 +452,7 @@ class ShellTests(unittest.TestCase):
 
         def work(token):
             started.set()
-            return finish.wait(1)
+            return finish.wait()
 
         try:
             self.window.submit(work, self.fail, self.fail)
@@ -488,7 +488,7 @@ class ShellTests(unittest.TestCase):
         def load(request, token):
             if request.username == "Alice":
                 old_started.set()
-                release_old.wait(1)
+                release_old.wait()
                 return ArtworkImage(1, 1, bytes((255, 0, 0, 255)))
             return ArtworkImage(1, 1, bytes((0, 0, 255, 255)))
 
