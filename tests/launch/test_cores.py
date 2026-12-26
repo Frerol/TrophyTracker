@@ -9,6 +9,8 @@ from trophytracker.launch import CoreDiscoveryResult, InstalledCore, Launch
 from trophytracker.launch import cores as cores_module
 from trophytracker.launch.cores import discover_cores
 
+from .support import symlink_or_skip
+
 
 class CoreDiscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -192,10 +194,10 @@ class CoreDiscoveryTests(unittest.TestCase):
         )
         (cores / "missing_info_libretro.so").write_bytes(b"core")
         broken_core = cores / "broken_libretro.so"
-        broken_core.symlink_to(cores / "does-not-exist.so")
+        symlink_or_skip(self, broken_core, cores / "does-not-exist.so")
         broken_info_core = cores / "broken_info_libretro.so"
         broken_info_core.write_bytes(b"core")
-        (info / "broken_info_libretro.info").symlink_to(info / "gone.info")
+        symlink_or_skip(self, info / "broken_info_libretro.info", info / "gone.info")
         malformed_core = cores / "malformed_libretro.so"
         malformed_core.write_bytes(b"core")
         (info / "malformed_libretro.info").write_bytes(b"\xff\xfenot an info file")

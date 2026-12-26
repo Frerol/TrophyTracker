@@ -1,5 +1,6 @@
 from pathlib import Path
 from threading import Condition, Event
+import unittest
 
 
 class FakeProcess:
@@ -80,6 +81,16 @@ def executable(path: Path, content: bytes = b"#!/bin/sh\nexit 0\n") -> Path:
     path.write_bytes(content)
     path.chmod(0o755)
     return path
+
+
+def symlink_or_skip(test: unittest.TestCase, link: Path, target: Path, *, directory: bool = False) -> None:
+    """Create a link, or skip where Windows does not let this user create one."""
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        test.skipTest("symbolic links need Developer Mode or administrator rights")
 
 
 def plain(path: Path, content: bytes = b"not executable\n") -> Path:

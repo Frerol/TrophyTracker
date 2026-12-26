@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QRect, QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox, QWidget
@@ -103,10 +103,12 @@ class ShellTests(unittest.TestCase):
         self.window = self.make_window()
         self.settings = self.window._pages["settings"]
 
-    def make_window(self, state=WindowState(), *, clock=monotonic):
+    def make_window(self, state=WindowState(), *, clock=monotonic, area=None):
         window = MainWindow(
             self.services, self.accounts.all(), state, "", QIcon(), self.page_factory, clock=clock)
-        window.apply_window_state()
+        screen = window.screen() if area is None else SimpleNamespace(availableGeometry=lambda: area)
+        with patch.object(window, "screen", return_value=screen):
+            window.apply_window_state()
         window.show()
         self.addCleanup(self.close_window, window)
         return window
@@ -556,6 +558,35 @@ class ShellTests(unittest.TestCase):
         self.assertTrue(emulator.flatpak_info.isHidden())
         self.assertEqual(emulator.core.text(), "")
 
+    def test_first_and_minimum_size_fit_the_screen(self):
+        """GUI-WIN-1: W-05, a normal window opens within the usable screen area."""
+        for area in (QRect(0, 0, 1536, 780), QRect(0, 0, 1097, 583), QRect(0, 0, 960, 492),
+                     QRect(0, 0, 1920, 1020)):
+            with self.subTest(area=area), patch.object(MainWindow, "screen") as screen:
+                screen.return_value.availableGeometry.return_value = area
+                self.window.resize(1200, 800)
+                self.window._normal_size = QSize(1200, 800)
+                self.window.apply_window_state()
+                margins = self.window.windowHandle().frameMargins()
+                width = area.width() - margins.left() - margins.right()
+                height = area.height() - margins.top() - margins.bottom()
+                self.assertEqual((self.window.width(), self.window.height()),
+                                 (min(1200, width), min(800, height)))
+                self.assertEqual(self.window.minimumSize(), QSize(min(1024, width), min(720, height)))
+
+    def test_restoring_down_from_maximized_fits_the_screen(self):
+        """GUI-WIN-1: W-05, a window that starts maximized also restores within the screen."""
+        area = QRect(0, 0, 1097, 583)
+        with patch.object(MainWindow, "screen") as screen:
+            screen.return_value.availableGeometry.return_value = area
+            self.window._normal_size = QSize(1200, 800)
+            self.window._loaded_state = WindowState(1200, 800, True, False)
+            self.window.apply_window_state()
+            self.assertTrue(self.window.isMaximized())
+            self.window.showNormal()
+            QApplication.processEvents()
+            self.assertEqual(self.window.size(), self.window.size().boundedTo(area.size()))
+
     def test_window_state_is_global_and_maximized_restores_normal_size(self):
         """GUI-WIN-1–3 and README global-geometry precedence."""
         self.window.resize(1250, 810)
@@ -570,7 +601,8 @@ class ShellTests(unittest.TestCase):
         self.services = Services(open_foundation(AppPaths(self.root), vault=FakeVault()),
                                  None, self.services.sync, None, self.services.launch, None)
         self.home, self.library, self.lists = TestPage(), TestPage(), TestPage()
-        reopened = self.make_window(state)
+        # The offscreen test screen is smaller than the saved size.
+        reopened = self.make_window(state, area=QRect(0, 0, 1920, 1020))
         self.assertTrue(reopened.isMaximized())
         reopened.showNormal()
         self.poll(lambda: reopened.width() == 1250 and reopened.height() == 810)

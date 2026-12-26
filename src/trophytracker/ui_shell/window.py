@@ -32,6 +32,7 @@ T = TypeVar("T")
 _DESTINATIONS: tuple[Destination, ...] = ("home", "library", "lists", "settings")
 _ALL_AREAS = frozenset({"accounts", "catalog", "progress", "lists", "roms", "emulators", "events", "artwork"})
 _retained_workers: list[tuple] = []
+_MINIMUM_SIZE = QSize(1024, 720)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +75,7 @@ class MainWindow(QMainWindow):
         self._allow_close = False
         self._root_focus: dict[QWidget, QWidget] = {}
         self._covered_changes: dict[QWidget, frozenset[str]] = {}
-        self._normal_size = QSize(window_state.width, window_state.height).expandedTo(QSize(1024, 720))
+        self._normal_size = QSize(window_state.width, window_state.height).expandedTo(_MINIMUM_SIZE)
         self._loaded_state = window_state
         self._account_revision = 0
         self._account_action_pending = False
@@ -86,7 +87,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("TrophyTracker")
         self.setWindowIcon(icon)
-        self.setMinimumSize(1024, 720)
+        self.setMinimumSize(_MINIMUM_SIZE)
         central = QWidget()
         central.setProperty("role", "page")
         root = QHBoxLayout(central)
@@ -572,7 +573,18 @@ class MainWindow(QMainWindow):
         elif self._loaded_state.maximized:
             mode = Qt.WindowState.WindowMaximized
         self.setWindowState(Qt.WindowState.WindowNoState)
-        self.resize(self._normal_size)
+        size = self._normal_size
+        self.winId()  # The frame size is known only once the native window exists.
+        area = self.screen().availableGeometry()
+        fitting = area.marginsRemoved(self.windowHandle().frameMargins()).size()
+        # High display scaling can leave less room than the usual minimum.
+        self.setMinimumSize(_MINIMUM_SIZE.boundedTo(fitting))
+        # Also when maximized or fullscreen: this is the size it is restored down to.
+        size = size.boundedTo(fitting)
+        if size != self._normal_size:
+            # The system may place a window this large partly behind the taskbar.
+            self.move(area.left() + max(0, (fitting.width() - size.width()) // 2), area.top())
+        self.resize(size)
         self.setWindowState(mode)
 
     def resizeEvent(self, event: QResizeEvent) -> None:

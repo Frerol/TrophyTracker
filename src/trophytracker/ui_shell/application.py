@@ -96,7 +96,12 @@ def _prepare(
     from ..transfer import Transfer
 
     foundation = open_foundation(paths, preserve_backup=preserve_backup)
-    library = Library(foundation, RomHasher(foundation.paths, child_environment))
+
+    def dolphin_folders() -> tuple[Path, ...]:
+        configs = (foundation.emulators.get(console_id) for console_id in (16, 19))
+        return tuple(config.executable.parent for config in configs if config is not None)
+
+    library = Library(foundation, RomHasher(foundation.paths, child_environment, dolphin_folders))
     api = WebApi(cooldown_path=paths.root / "ra-cooldown", check_account=foundation.accounts.get)
     services = Services(foundation, library, Sync(foundation, api, library.rematch_unmatched),
                         Artwork(foundation, suggest_title, api=api), Launch(foundation),

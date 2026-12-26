@@ -268,3 +268,16 @@
   are initials, so that comments cost a single request. Only http, https and
   www addresses become links; a long one is shortened on screen and shown whole
   in its tooltip.
+- LIB-39: On Windows, `PATH` folders inside the Windows folder are not searched.
+  They would use the whole directory limit before any other location.
+- LIB-14: On Windows, RAHasher receives a short 8.3 name or a temporary copy when
+  a path has characters outside the ANSI code page, because it cannot open it.
+  Time while the computer sleeps does not count towards its limit. If the copy
+  fails, Dolphin containers and PSP images continue with their other methods; any
+  other file is reported instead of storing a whole-file MD5.
+- LIB-18: On Windows, `DolphinTool.exe` is accepted from `PATH` or from the folder
+  of the emulator configured for GameCube or Wii.
+- GUI-WIN-1: A normal window opens no larger than the usable screen area, and one
+  that starts maximized or fullscreen restores down to a size that fits. The
+  maintainer approved lowering the 1024×720 minimum to that area when it does not
+  fit, for example on a 1920×1080 screen at 150%.
