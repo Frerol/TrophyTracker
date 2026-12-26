@@ -309,13 +309,17 @@ def _common_roots(environment: Mapping[str, str], home: Path, platform: str) -> 
             home / "AppImages",
         ))
 
+    # Windows lists its own folders in PATH. They hold no emulators and would
+    # use up the whole search budget before any other location.
+    system = _env_value(environment, "SystemRoot", insensitive=True) if windows else None
+    system_key = _path_key(Path(system)) if system and system.strip() else None
+
     unique: list[Path] = []
     seen: set[str] = set()
     for root in roots:
-        try:
-            key = os.path.normcase(os.path.realpath(os.fspath(root)))
-        except OSError:
-            key = os.path.normcase(os.fspath(root))
+        key = _path_key(root)
+        if system_key is not None and (key == system_key or key.startswith(system_key + os.sep)):
+            continue
         if key in seen:
             continue
         seen.add(key)

@@ -1,6 +1,8 @@
 """Console-aware hashing with local helpers and bounded scratch lifetimes."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+import ctypes
 from dataclasses import dataclass
 import errno
 import hashlib
@@ -14,7 +16,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from typing import Literal
+from typing import BinaryIO, Literal
 from zipfile import BadZipFile, ZipFile
 import zlib
 
@@ -26,6 +28,8 @@ from .formats import suffix, zip_member
 
 CACHE = "trophytracker-disc-hash"
 CHUNK = 1024 * 1024
+# These name other files beside them, so a copy elsewhere cannot be hashed.
+_DISC_SHEETS = frozenset({"cue", "gdi", "m3u"})
 _LOG = logging.getLogger(__name__)
 
 
@@ -47,11 +51,16 @@ def _run(command: list[str], env: Mapping[str, str], token: Cancellation,
         )
     except OSError:
         return None
-    deadline = time.monotonic() + timeout
+    # Sleep suspends the helper but not the Windows monotonic clock, so one long
+    # gap between polls must not use up the time limit.
+    remaining = timeout
+    previous = time.monotonic()
     try:
         while True:
             token.check()
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            remaining -= min(now - previous, 1.0)
+            previous = now
             if remaining <= 0:
                 return None
             try:
@@ -77,11 +86,45 @@ def _which(name: str, env: Mapping[str, str]) -> str | None:
     return shutil.which(name, path=env.get("PATH", ""))
 
 
+def _copy_stream(source: BinaryIO, target: BinaryIO, token: Cancellation) -> None:
+    while True:
+        token.check()
+        data = source.read(CHUNK)
+        if not data:
+            return
+        target.write(data)
+
+
+def _in_code_page(text: str) -> bool:
+    """Whether a Windows program using the ANSI code page can receive this text."""
+    try:
+        text.encode("mbcs")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _short_path(path: Path) -> Path | None:
+    """Replace only the names outside the code page with their 8.3 names, if they have one."""
+    result = Path(path.anchor)
+    for part in path.parts[1:]:
+        candidate = result / part
+        if not _in_code_page(part):
+            buffer = ctypes.create_unicode_buffer(32768)
+            if not ctypes.windll.kernel32.GetShortPathNameW(str(candidate), buffer, len(buffer)):
+                return None
+            candidate = result / Path(buffer.value).name
+        result = candidate
+    return result if _in_code_page(str(result)) else None
+
+
 class RomHasher:
     def __init__(self, paths: AppPaths,
-                 child_environment: Callable[[], Mapping[str, str]]) -> None:
+                 child_environment: Callable[[], Mapping[str, str]],
+                 dolphin_folders: Callable[[], Iterable[Path]] = tuple) -> None:
         self._paths = paths
         self._child_environment = child_environment
+        self._dolphin_folders = dolphin_folders
 
     def _helper(self, env: Mapping[str, str]) -> str | None:
         override = env.get("RETROCHEEVOS_RAHASHER")
@@ -104,12 +147,28 @@ class RomHasher:
                 return found
         return _which(name, env)
 
-    @staticmethod
-    def _rahash(helper: str | None, path: Path, console_id: int, token: Cancellation,
+    @contextmanager
+    def _helper_path(self, path: Path, token: Cancellation) -> Iterator[Path]:
+        """Give RAHasher a path it can open: on Windows it only reads the ANSI code page."""
+        if os.name != "nt" or _in_code_page(str(path)):
+            yield path
+            return
+        short = _short_path(path)
+        if short is not None or suffix(path) in _DISC_SHEETS:
+            yield short or path
+            return
+        with TemporaryDirectory(dir=self._scratch()) as directory:
+            copy = Path(directory) / f"rom{path.suffix}"
+            with path.open("rb") as source, copy.open("xb") as target:
+                _copy_stream(source, target, token)
+            yield copy
+
+    def _rahash(self, helper: str | None, path: Path, console_id: int, token: Cancellation,
                 env: Mapping[str, str]) -> str | None:
         if helper is None:
             return None
-        output = _run([helper, str(console_id), str(path)], env, token, 600, capture=True)
+        with self._helper_path(path, token) as readable:
+            output = _run([helper, str(console_id), str(readable)], env, token, 600, capture=True)
         if output is not None and re.fullmatch(rb"[0-9a-f]{32}", output.strip()):
             return output.strip().decode("ascii")
         return None
@@ -134,13 +193,26 @@ class RomHasher:
         except OSError:
             return False
 
+    def _dolphin_tool(self, env: Mapping[str, str]) -> str | None:
+        if found := _which("dolphin-tool", env):
+            return found
+        if os.name != "nt":
+            return None
+        # Dolphin for Windows is a folder outside PATH and names the tool differently.
+        if found := _which("DolphinTool.exe", env):
+            return found
+        for folder in self._dolphin_folders():
+            if found := _which(str(folder / "DolphinTool.exe"), env):
+                return found
+        return None
+
     def _convert(self, helper: str | None, path: Path, console_id: int, token: Cancellation,
                  env: Mapping[str, str]) -> str | None:
         name = path.name
         if helper is None:
             self._conversion_failed(name, "required tool is missing: RAHasher is not available.")
             return None
-        dolphin = _which("dolphin-tool", env)
+        dolphin = self._dolphin_tool(env)
         flatpak = _which("flatpak", env) if dolphin is None else None
         app = "org.DolphinEmu.dolphin-emu"
         if dolphin is None and (
@@ -255,12 +327,7 @@ class RomHasher:
                             extracted = Path(directory) / basename
                             try:
                                 with archive.open(member) as source, extracted.open("xb") as target:
-                                    while True:
-                                        token.check()
-                                        data = source.read(CHUNK)
-                                        if not data:
-                                            break
-                                        target.write(data)
+                                    _copy_stream(source, target, token)
                             except (BadZipFile, RuntimeError, EOFError, zlib.error, ValueError) as error:
                                 raise OSError("The selected ZIP member could not be read.") from error
                             return self._hash_file(extracted, console_id, token, env)

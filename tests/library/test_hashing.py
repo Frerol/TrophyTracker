@@ -1,4 +1,5 @@
 import errno
+from itertools import count
 import os
 from pathlib import Path
 import struct
@@ -194,9 +195,62 @@ class HashingTests(unittest.TestCase):
                 child.returncode = 1
                 self.assertEqual(self.hasher.hash(path, 5, self.token).method, "whole-file")
                 child.communicate.side_effect = subprocess.TimeoutExpired("fake", 0.1)
-                with patch("trophytracker.library.hashing.time.monotonic", side_effect=[0, 1, 601]):
+                with patch("trophytracker.library.hashing.time.monotonic", side_effect=count()):
                     self.assertEqual(self.hasher.hash(path, 5, self.token).method, "whole-file")
                 self.assertTrue(child.wait.called)
+
+    def test_sleep_during_hashing_does_not_use_up_the_time_limit(self):
+        """LIB-14: W-06, a long gap between polls is not helper running time."""
+        path = self.file("One.gba", b"backup")
+        with (patch.object(RomHasher, "_helper", return_value="fake"),
+              patch("trophytracker.child_process.spawn_child") as popen,
+              patch("trophytracker.library.hashing.os.killpg", create=True),
+              patch("trophytracker.library.hashing.time.monotonic", side_effect=[0, 1, 1051])):
+            child = popen.return_value
+            child.returncode = 0
+            child.communicate.side_effect = [
+                subprocess.TimeoutExpired("fake", 0.1), (md5(b"special").encode(), None)]
+            self.assertEqual(self.hasher.hash(path, 5, self.token),
+                             HashResult(md5(b"special"), "rahasher"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows code pages")
+    def test_names_outside_the_code_page_reach_the_helper(self):
+        """LIB-14 LIB-15: W-04, the helper gets a path it can open, with or without 8.3 names."""
+        folder = self.root / "\u30dd\u30b1"
+        folder.mkdir()
+        path = folder / "\u0141 Quest.sfc"
+        path.write_bytes(b"rom")
+        for short_names in (True, False):
+            seen = []
+
+            def run(command, env, token, timeout, **kwargs):
+                command[2].encode("mbcs")
+                seen.append(Path(command[2]))
+                self.assertEqual(seen[0].read_bytes(), b"rom")
+                self.assertEqual(seen[0].suffix.casefold(), ".sfc")
+                return md5(b"special").encode()
+
+            no_short = patch("trophytracker.library.hashing._short_path", return_value=None)
+            with (self.subTest(short_names=short_names), patch.object(RomHasher, "_helper", return_value="fake"),
+                  patch("trophytracker.library.hashing._run", side_effect=run)):
+                if not short_names:
+                    self.enterContext(no_short)
+                self.assertEqual(self.hasher.hash(path, 3, self.token), HashResult(md5(b"special"), "rahasher"))
+                self.assertEqual(len(seen), 1)
+        self.assertFalse(seen[0].exists())
+        self.assertEqual(path.read_bytes(), b"rom")
+
+    @unittest.skipUnless(os.name == "nt", "Windows tool name")
+    def test_windows_dolphin_tool_is_found_beside_the_configured_dolphin(self):
+        """LIB-18: W-07, DolphinTool.exe is used from PATH or the configured Dolphin folder."""
+        folder = self.root / "Dolphin-x64"
+        folder.mkdir()
+        tool = folder / "DolphinTool.exe"
+        tool.write_bytes(b"fake")
+        self.assertIsNone(self.hasher._dolphin_tool(self.env))
+        self.assertEqual(Path(self.hasher._dolphin_tool({"PATH": str(folder)})), tool)
+        hasher = RomHasher(self.paths, lambda: self.env, lambda: (self.root, folder))
+        self.assertEqual(Path(hasher._dolphin_tool(self.env)), tool)
 
     def test_dolphin_native_and_flatpak_conversion_and_cleanup(self):
         """LIB-18 LIB-19 LIB-49 passes the injected host environment to helpers."""

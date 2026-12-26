@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QRect, QSize, Qt, QUrl
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QMessageBox, QWidget
@@ -555,6 +555,22 @@ class ShellTests(unittest.TestCase):
         self.poll(lambda: emulator.executable.text() == str(candidate.executable))
         self.assertTrue(emulator.flatpak_info.isHidden())
         self.assertEqual(emulator.core.text(), "")
+
+    def test_first_and_minimum_size_fit_the_screen(self):
+        """GUI-WIN-1: W-05, a normal window opens within the usable screen area."""
+        for area in (QRect(0, 0, 1536, 780), QRect(0, 0, 1097, 583), QRect(0, 0, 960, 492),
+                     QRect(0, 0, 1920, 1020)):
+            with self.subTest(area=area), patch.object(MainWindow, "screen") as screen:
+                screen.return_value.availableGeometry.return_value = area
+                self.window.resize(1200, 800)
+                self.window._normal_size = QSize(1200, 800)
+                self.window.apply_window_state()
+                margins = self.window.windowHandle().frameMargins()
+                width = area.width() - margins.left() - margins.right()
+                height = area.height() - margins.top() - margins.bottom()
+                self.assertEqual((self.window.width(), self.window.height()),
+                                 (min(1200, width), min(800, height)))
+                self.assertEqual(self.window.minimumSize(), QSize(min(1024, width), min(720, height)))
 
     def test_window_state_is_global_and_maximized_restores_normal_size(self):
         """GUI-WIN-1–3 and README global-geometry precedence."""

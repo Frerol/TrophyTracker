@@ -12,7 +12,7 @@ from trophytracker.launch import DiscoveryResult, EmulatorCandidate
 from trophytracker.launch import discovery as discovery_module
 from trophytracker.launch.discovery import _common_roots, _parse_flatpak_inventory
 
-from .support import FakeInventoryProcess, executable, plain
+from .support import FakeInventoryProcess, executable, plain, symlink_or_skip
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -104,7 +104,7 @@ class DiscoveryTests(unittest.TestCase):
         executable(folder / "$RECYCLE.BIN" / "retroarch")
         executable(folder / "System Volume Information" / "retroarch")
         executable(folder / "real" / "mgba")
-        (folder / "linked").symlink_to(folder / "real", target_is_directory=True)
+        symlink_or_skip(self, folder / "linked", folder / "real", directory=True)
         result = self.discover(19, root=folder)
         self.assertEqual(
             [c.executable.name for c in result.candidates],
@@ -138,7 +138,7 @@ class DiscoveryTests(unittest.TestCase):
         """LIB-40: aliases resolving to the same executable appear once."""
         folder = self.root / "links"
         target = executable(folder / "retroarch")
-        (folder / "retroarch-qt").symlink_to(target)
+        symlink_or_skip(self, folder / "retroarch-qt", target)
         result = self.discover(1, root=folder)
         self.assertEqual(
             result.candidates,
@@ -184,6 +184,15 @@ class DiscoveryTests(unittest.TestCase):
             Path("C:\\PF86"), Path("C:\\Local"), self.home / "Desktop",
         ):
             self.assertIn(expected, windows_roots)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows paths")
+    def test_windows_system_folders_do_not_use_up_the_search(self) -> None:
+        """LIB-39, LIB-41: W-03, PATH entries inside the Windows folder are not walked."""
+        roots = _common_roots({
+            "Path": "C:\\WINDOWS\\system32;C:\\Windows;C:\\Windows\\System32\\Wbem;C:\\WindowsTools;D:\\emu",
+            "SystemRoot": "C:\\WINDOWS", "ProgramFiles": "C:\\Program Files",
+        }, self.home, "win32")
+        self.assertEqual(roots, [Path("C:\\WindowsTools"), Path("D:\\emu"), Path("C:\\Program Files")])
 
     def test_common_location_discovery_respects_environment_and_does_not_execute(self) -> None:
         """LIB-39: common-location discovery uses PATH and home folders without running files."""
