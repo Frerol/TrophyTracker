@@ -240,6 +240,24 @@ class HashingTests(unittest.TestCase):
         self.assertFalse(seen[0].exists())
         self.assertEqual(path.read_bytes(), b"rom")
 
+    def test_failed_helper_copy_keeps_the_other_hashing_paths(self):
+        """LIB-15 LIB-16 LIB-19: W-04, only files with no other way to be hashed report the failure."""
+        error = OSError(errno.ENOSPC, "No space left")
+        with (patch.object(RomHasher, "_helper", return_value="fake"),
+              patch.object(RomHasher, "_helper_path", side_effect=error),
+              patch.object(RomHasher, "_convert", return_value=None) as convert,
+              patch("trophytracker.library.hashing.psp_disc", return_value="a" * 32) as psp):
+            rvz = self.file("Disc.rvz", b"RVZ")
+            self.assertEqual(self.hasher.hash(rvz, 16, self.token), HashResult(None, "unavailable"))
+            convert.return_value = "b" * 32
+            self.assertEqual(self.hasher.hash(rvz, 16, self.token), HashResult("b" * 32, "converted-disc"))
+            iso = self.file("Disc.iso", b"iso")
+            self.assertEqual(self.hasher.hash(iso, 41, self.token), HashResult("a" * 32, "psp-disc"))
+            psp.return_value = None
+            for path, console_id in ((iso, 41), (self.file("One.sfc", b"rom"), 3)):
+                with self.subTest(path=path.name), self.assertRaises(OSError):
+                    self.hasher.hash(path, console_id, self.token)
+
     @unittest.skipUnless(os.name == "nt", "Windows tool name")
     def test_windows_dolphin_tool_is_found_beside_the_configured_dolphin(self):
         """LIB-18: W-07, DolphinTool.exe is used from PATH or the configured Dolphin folder."""

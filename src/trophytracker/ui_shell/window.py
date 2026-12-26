@@ -579,11 +579,11 @@ class MainWindow(QMainWindow):
         fitting = area.marginsRemoved(self.windowHandle().frameMargins()).size()
         # High display scaling can leave less room than the usual minimum.
         self.setMinimumSize(_MINIMUM_SIZE.boundedTo(fitting))
-        if mode == Qt.WindowState.WindowNoState:
-            size = size.boundedTo(fitting)
-            if size != self._normal_size:
-                # The system may place a window this large partly behind the taskbar.
-                self.move(area.left() + max(0, (fitting.width() - size.width()) // 2), area.top())
+        # Also when maximized or fullscreen: this is the size it is restored down to.
+        size = size.boundedTo(fitting)
+        if size != self._normal_size:
+            # The system may place a window this large partly behind the taskbar.
+            self.move(area.left() + max(0, (fitting.width() - size.width()) // 2), area.top())
         self.resize(size)
         self.setWindowState(mode)
 

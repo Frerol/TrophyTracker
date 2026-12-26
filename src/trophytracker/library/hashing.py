@@ -288,15 +288,26 @@ class RomHasher:
         if dolphin_container and console_id not in {16, 19}:
             return HashResult(None, "unavailable")
         helper = self._helper(env)
-        if digest := self._rahash(helper, path, console_id, token, env):
+        psp_image = console_id == 41 and kind in {"iso", "cso"}
+        copy_error = None
+        try:
+            digest = self._rahash(helper, path, console_id, token, env)
+        except OSError as error:
+            # Without its temporary copy RAHasher cannot run, but these have another way.
+            if not (dolphin_container or psp_image):
+                raise
+            digest, copy_error = None, error
+        if digest:
             return HashResult(digest, "rahasher")
         if dolphin_container:
             digest = self._convert(helper, path, console_id, token, env)
             return HashResult(digest, "converted-disc" if digest else "unavailable")
-        if console_id == 41 and kind in {"iso", "cso"}:
+        if psp_image:
             digest = psp_disc(path, token)
             if isinstance(digest, str):
                 return HashResult(digest, "psp-disc")
+        if copy_error is not None:
+            raise copy_error
         digest = hashlib.md5(usedforsecurity=False)
         with path.open("rb") as source:
             while True:
