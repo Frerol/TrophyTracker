@@ -109,3 +109,6 @@ Linux on 2026-12-23.
 - **GUI-HOME-1 / GUI-HOME-2**: The control named Sync now is named Sync Profile.
 - **GUI-SET-1 / GUI-SET-4 / GUI-SET-6**: Replaced by PLAN-SYS-1 to PLAN-SYS-4.
 - **LIB-19**: A Dolphin conversion always uses application cache space on disk, never `XDG_RUNTIME_DIR`, because a converted disc can be larger than a memory-backed directory.
+- **LIB-14**: On Windows, RAHasher receives a short 8.3 name or a temporary copy when the ROM path has characters outside the ANSI code page. A CUE, GDI or M3U is never copied, because it names other files beside it. Time while the computer sleeps does not count towards the 600-second timeout.
+- **LIB-18**: On Windows, `DolphinTool.exe` is also accepted, from `PATH` or from the folder of the emulator configured for GameCube or Wii.
+- **LIB-39**: On Windows, the common-location search leaves out `PATH` folders inside the Windows folder.

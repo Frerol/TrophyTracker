@@ -88,6 +88,15 @@ are checked once they pass with the AppImage.
 
 ## 2. Desktop 0.2, Windows — planned
 
+A first validation from source on 2026-12-25, on Windows 11, covered the
+credential vault, scanning, hashing, launching, display scaling, backup and
+restore. The problems it found are fixed. The maintainer then tried profile sync,
+Find and launching a game with a real account and emulator. See the
+[validation log](WINDOWS-VALIDATION.md). The validation item below is checked once
+it passes with the Windows build.
+
+- [x] First validation from source, with its problems fixed
+- [ ] Match a real RVZ, WIA or GCZ disc through `DolphinTool.exe`
 - [ ] Windows build
 - [ ] Validation on a real Windows machine: credential vault, scan and hashing,
   launching games, display scaling, backup and restore

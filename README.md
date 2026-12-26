@@ -10,8 +10,9 @@ achievement progress and game lists together in one place, and starts games in
 the emulators you already use.
 
 > **Status: in development.** There is no download yet. Linux is the platform
-> used for development. The automated tests also pass on Windows, but the app
-> has not been tried on a real Windows machine yet. You can [run it from source](#run-from-source).
+> used for development and will be released first. The app also runs from source
+> on Windows 11, where a [first validation](docs/WINDOWS-VALIDATION.md) is done.
+> You can [run it from source](#run-from-source).
 
 ![Home with points, the game being played, awards and games to continue](docs/images/home.png)
 
@@ -26,7 +27,8 @@ and the catalog are next.*
 - **Library:** scan your ROM folders, match files to RetroAchievements games by
   hash, and see cover art and progress for each game.
 - **Achievements:** see what you unlocked and what is missing in a game, with
-  hardcore and softcore kept separate.
+  hardcore and softcore kept separate. Recent RetroAchievements comments are shown
+  with each game and achievement.
 - **Home:** points, beaten and mastered games, the game you are playing with its
   session time, games to continue, awards, and recent activity from the people
   you follow.
@@ -64,7 +66,7 @@ python3 -m venv .venv
 PYTHONPATH=src .venv/bin/python -m trophytracker
 ```
 
-**Windows (PowerShell, not validated yet)**
+**Windows (PowerShell)**
 
 ```powershell
 git clone https://github.com/Frerol/TrophyTracker.git
@@ -91,7 +93,8 @@ $env:PYTHONPATH = "src"
    RetroAchievements catalog.
 
 GameCube and Wii images in RVZ, WIA or GCZ format need `dolphin-tool`, which
-comes with Dolphin, to be matched.
+comes with Dolphin, to be matched. On Windows it is named `DolphinTool.exe` and is
+found in the folder of the Dolphin you set up for either console.
 
 ## Data and privacy
 
@@ -116,7 +119,7 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -t .
 
 - [Architecture](docs/ARCHITECTURE.md) and [design decisions](docs/DECISIONS.md)
 - [Specification](docs/spec/README.md)
-- [Roadmap](docs/ROADMAP.md)
+- [Roadmap](docs/ROADMAP.md) and [Windows validation log](docs/WINDOWS-VALIDATION.md)
 - [Provenance](docs/PROVENANCE.md): this version was rewritten from a written
   specification, without reusing the code of the earlier project. AI tools were
   used extensively to write it.

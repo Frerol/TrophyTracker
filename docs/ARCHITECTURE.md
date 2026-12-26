@@ -207,6 +207,16 @@ class NowPlayingResult:
     notice: str | None = None
     new_unlocks: tuple[str, ...] = ()
 
+class Comment:
+    author: str
+    text: str
+    submitted: datetime | None = None
+
+class Comments:
+    items: tuple[Comment, ...]
+    total: int
+    checked_at: datetime
+
 class Sync:
     def __init__(self, foundation: Foundation, api: WebApi,
                  rematch: Callable[[int, Cancellation], int],
@@ -223,6 +233,8 @@ class Sync:
     def console_hashes(self, ctx: JobContext, *, automatic: bool = False) -> SyncSummary: ...
     def game_detail(self, account_id: int, game_id: int, token: Cancellation, *,
                     force: bool = False) -> GameDetail: ...
+    def comments(self, account_id: int, kind: Literal["game", "achievement"], identifier: int,
+                 token: Cancellation, *, force: bool = False) -> Comments: ...
     def activity(self, account_id: int, token: Cancellation, *,
                  previous: ActivityResult | None = None,
                  publish: Callable[[ActivityCard], None] | None = None) -> ActivityResult: ...
@@ -255,6 +267,8 @@ hold waits up to 60 seconds and report them through
 `game_detail` serves a fresh account/game snapshot or fetches the game progress
 endpoint. At ten minutes the snapshot expires. A successful fetch replaces the
 set atomically and a failed or cancelled response leaves the prior set available.
+`comments` reads the 25 most recent comments, newest first, and keeps them only in
+memory for ten minutes. `force=True` reads them again.
 `console_hashes` owns the session attempt set. Activity and Now Playing take
 prior immutable state for the same generation. Poll results keep cached
 records and report the next interval on failure. The Home controller gates
@@ -286,7 +300,8 @@ class HashResult:
 
 class RomHasher:
     def __init__(self, paths: AppPaths,
-                 child_environment: Callable[[], Mapping[str, str]]) -> None: ...
+                 child_environment: Callable[[], Mapping[str, str]],
+                 dolphin_folders: Callable[[], Iterable[Path]] = tuple) -> None: ...
     def hash(self, path: Path, console_id: int, token: Cancellation) -> HashResult: ...
 
 class Library:
@@ -301,6 +316,11 @@ class Library:
 def suggest_title(title: str, candidates: Iterable[Game], *,
                   cutoff: float = 0.60) -> Game | None: ...
 ```
+
+`dolphin_folders` gives the folders of the emulators set up for GameCube and Wii,
+where the hasher looks for `DolphinTool.exe` on Windows. On Windows the hasher also
+gives RAHasher a short name or a temporary copy when a path is outside the ANSI
+code page, and time asleep does not count towards helper time limits.
 
 `folder_id=None` scans all owned roots. Scan and verification preserve committed
 units and report invalidated artwork IDs. Use `Catalog.hash_matches` and exact
@@ -608,7 +628,8 @@ The achievement route inherits the game page's mode. Back or Alt+Left returns to
 the previous widget. Awards opens an event as a game detail page. Each detail page
 paints its local snapshot before requesting a refresh. Hiding the page cancels
 its pending requests. Only visible achievement rows request badges, through the
-existing artwork budgets. The shared launch selector supplies the displayed ROM
+existing artwork budgets. Comments load separately, so a failure there leaves the
+rest of the page unchanged. The shared launch selector supplies the displayed ROM
 path and checks for an existing file. Play calls the normal guarded launch path.
 
 ### Packaging

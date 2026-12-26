@@ -28,6 +28,10 @@ monitors with different scales, and a packaged build.
 
 The table shows the first run. After the fixes, 468 tests ran: 462 passed and 6 were
 skipped. The application checks passed again, including the ROM with a Japanese name.
+The maintainer then tried profile sync, Find and launching a game with a real account
+and emulator. The other items listed as not tested are still open.
+
+The fixes were merged in pull request #9 on 2026-12-26.
 
 ## Problems
 
